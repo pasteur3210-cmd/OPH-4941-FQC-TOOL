@@ -1,0 +1,225 @@
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html">
+<meta http-equiv="Pragma" content="no-cache">
+<meta HTTP-equiv="Cache-Control" content="no-cache">
+<meta HTTP-EQUIV="Expires" CONTENT="Mon, 01 Jan 1990 00:00:01 GMT">
+
+<title>MPS Info</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8"><script type="text/javascript" src="/util_gw.js"> </script><SCRIPT language=Javascript src=/language_en.js></SCRIPT>
+<link href="/style.css" rel="stylesheet" type="text/css">
+<SCRIPT language=Javascript src="language_en.js"></SCRIPT>
+</head>		
+
+<SCRIPT>
+    async function refreshValue() {
+        try {
+            // Fetch data from the relative URI
+            const response = await fetch('/rrph_select_status.htm');
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            // Parse the response as plain text, await it.
+            const data = await response.text();
+            const info = data.split('\n');
+            // Perform actions based on the data value
+            //<< [CLAUDE] antony.wu : add oph4941_rmdu_efuse1 to refresh ids, 2026/03/18
+            const ids = [
+                "oph4941_adapter_power_good", "oph4941_rmdu_power_good", "oph4941_solar_power_good",
+                "oph4941_battery_power_good", "oph4941_adapter_efuse1", "oph4941_rmdu_efuse1",
+                "oph4941_battery_efuse",
+                "oph4941_adapter_efuse2", "oph4941_rmdu_efuse", "oph4941_solar_charge_efuse",
+                "oph4941_pse1_efuse", "oph4941_pse2_efuse", "oph4941_pse3_efuse", "oph4941_pse4_efuse",
+                "oph4941_mppt_current", "oph4941_mppt_voltage", "oph4941_pse1_power", "oph4941_pse2_power",
+                "oph4941_pse3_power", "oph4941_pse4_power", "oph4941_ac_power_detect"
+            ];
+            //>> [CLAUDE] End
+            // Update the HTML elements
+            for (let i = 0; i < ids.length; i++) {
+                const element = document.getElementById(ids[i]);
+                if (element) {
+                    element.style.fontSize = "1em";
+                    element.innerHTML = info[i] || ""; // Set content or empty string if info[i] is undefined
+                }
+            }
+        } catch (error) {
+            console.error('Error fetching the value:', error);
+            document.getElementById(ids[0]).textContent = 'Error fetching data';
+        }
+    }
+
+
+    function LoadSetting()
+    {
+        refreshValue();
+/*
+        document.getElementById("oph4941_pse1_enabled").checked = ;
+        document.getElementById("oph4941_pse2_enabled").checked = ;
+        document.getElementById("oph4941_pse3_enabled").checked = ;
+        document.getElementById("oph4941_pse4_enabled").checked = ;
+*/
+        setInterval(refreshValue, 1000); // Refresh timer 
+    }
+	function ApplyChanges()
+	{
+		
+	}
+</SCRIPT>	
+<body onload="LoadSetting();">
+<blockquote>
+<form action=/boafrm/formOPH494xRRPH method=POST name="OPH494xRRPH">	
+<h2>MPS Efuse Status</h2>
+
+<table border=0 width="400" cellspacing=0 cellpadding=0>
+<tr><td><font size=2>
+ This page shows OPH-4941 Efuse Status.
+</font></td></tr>
+
+
+<tr><td><hr size=1 noshade align=top><br></td></tr>
+</table>
+
+<img src="rrph_desc.png" alt="rrph_desc" width="600">
+<table width=80% border=0>
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">Power Source Status</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Adapter Power</b></td>
+    <td width=60% id="oph4941_adapter_power_good" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>RMDU Power</b></td>
+    <td width=60% id="oph4941_rmdu_power_good" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Solar Panel Power</b></td>
+    <td width=60% id="oph4941_solar_power_good" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Battery Power</b></td>
+    <td width=60% id="oph4941_battery_power_good" ></td>
+	</tr>
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">Power Source Select</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Adapter Efuse - A(1)</b></td>
+    <td width=60% id="oph4941_adapter_efuse1" ></td>
+	</tr>
+<!-- //<< [CLAUDE] antony.wu : add RMDU Efuse R1 row below Adapter Efuse A1, 2026/03/18 -->
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>RMDU Efuse - R(1)</b></td>
+    <td width=60% id="oph4941_rmdu_efuse1" ></td>
+	</tr>
+<!-- //>> [CLAUDE] End -->
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Adapter Outage Detected</b></td>
+	<td width=60% id="oph4941_ac_power_detect" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Battery Efuse - B(1)</b></td>
+    <td width=60% id="oph4941_battery_efuse" ></td>
+	</tr>
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">Charge Efuse Select</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Adapter Efuse - A(2)</b></td>
+    <td width=60% id="oph4941_adapter_efuse2" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>RMDU Efuse - R(2)</b></td>
+    <td width=60% id="oph4941_rmdu_efuse" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Solar charge Efuse - S(2)</b></td>
+    <td width=60% id="oph4941_solar_charge_efuse" ></td>
+	</tr>
+<!--
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">Power Output Efuse Configuration</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+    <td colspan=2 ><font size=2><b>Allow PSE1 Efuse - P(1) to provide PWR</b>&nbsp;<input type="checkbox" id="oph4941_pse1_enabled" name="oph4941_pse1_enabled" value="1" /></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+    <td colspan=2 ><font size=2><b>Allow PSE2 Efuse - P(2) to provide PWR</b>&nbsp;<input type="checkbox" id="oph4941_pse2_enabled" name="oph4941_pse2_enabled" value="1" /></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+    <td colspan=2 ><font size=2><b>Allow PSE3 Efuse - P(3) to provide PWR</b>&nbsp;<input type="checkbox" id="oph4941_pse3_enabled" name="oph4941_pse3_enabled" value="1" /></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+    <td colspan=2 ><font size=2><b>Allow PSE4 Efuse - P(4) to provide PWR</b>&nbsp;<input type="checkbox" id="oph4941_pse4_enabled" name="oph4941_pse4_enabled" value="1" /></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+    <td colspan=2 ><font size=2><b>Allow this RRPH to provide PWR to the peer</b>&nbsp;<input type="checkbox" id="oph4941_peer_enabled" name="oph4941_peer_enabled" value="1" /></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+    <td colspan=2 ><font size=2><b>Minimal threshold for the Battery to provide PWR to the peer</b>&nbsp;<input type="number" id="oph4941_soc_threshold_to_peer" name="oph4941_soc_threshold_to_peer" min="5"  max="30" step="1" /> % </td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+    <td colspan=2 ><font size=2><b>LED activated duration</b>&nbsp;<input type="number" id="oph4941_led_duration" name="oph4941_led_duration" min="5"  max="600" step="1" /> seconds</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+    <td colspan=2 style="text-align: center;"><INPUT class="button" type="submit" value="Apply" /></td>
+	</tr>
+-->
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">Power Output Efuse Select</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>PSE1 Efuse - P(1)</b></td>
+    <td width=60% id="oph4941_pse1_efuse" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>PSE2 Efuse - P(2)</b></td>
+    <td width=60% id="oph4941_pse2_efuse" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>PSE3 Efuse - P(3)</b></td>
+    <td width=60% id="oph4941_pse3_efuse" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>PSE4 Efuse - P(4)</b></td>
+    <td width=60% id="oph4941_pse4_efuse" ></td>
+	</tr>
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">MPPT Status</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>MPPT Current(mA)</b></td>
+    <td width=60% id="oph4941_mppt_current" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>MPPT Voltage(mV)</b></td>
+    <td width=60% id="oph4941_mppt_voltage" ></td>
+	</tr>
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">PSE Output Power</td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>PSE1 Output Power(Watt)</b></td>
+    <td width=60% id="oph4941_pse1_power" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>PSE2 Output Power(Watt)</b></td>
+    <td width=60% id="oph4941_pse2_power" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>PSE3 Output Power(Watt)</b></td>
+    <td width=60% id="oph4941_pse3_power" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>PSE4 Output Power(Watt)</b></td>
+    <td width=60% id="oph4941_pse4_power" ></td>
+	</tr>
+</table>
+<input type="hidden" value="/rrph_select.htm" name="submit-url">
+<br> 
+ 
+<input type="hidden" name="csrftoken" value="FIXTURE_TOKEN">
+</form>  
+</blockquote>	
+</body>	
+</html>

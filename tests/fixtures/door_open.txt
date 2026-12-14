@@ -1,0 +1,14 @@
+<font color=red>OPENED</font>
+SIB4801526E1400
+3.0
+1.0
+7
+100%
+100%
+52300mV
+0mA
+3450mV
+3510mV
+22.0 degC
+23.0 degC
+N/A

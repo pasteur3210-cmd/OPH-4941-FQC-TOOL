@@ -1,0 +1,35 @@
+"""Separate GUI smoke under Xvfb or a desktop; no physical DUT access."""
+import sys,time,tempfile,tkinter as tk
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from main import App
+import main
+from test_regression import Fake,META,NET
+from unittest.mock import patch
+from core import DEFAULTS
+
+def run_gui():
+ with tempfile.TemporaryDirectory() as td:
+  main.ROOT=Path(td);root=tk.Tk();app=App(root);root.update();root.geometry('800x590');root.update();assert app.start_btn.winfo_ismapped();assert app.stop_btn.winfo_ismapped();assert app.start_btn.winfo_rooty()+app.start_btn.winfo_height()<=root.winfo_rooty()+root.winfo_height();root.geometry('1060x720');root.update()
+  assert app.nb.tab(1,'text')=='Settings';assert app.nb.tab(2,'text')=='Test Records';app.cfgvars['soc_min'].set('40');app.restore();assert float(app.cfgvars['soc_min'].get())==45
+  with patch('main.messagebox.showinfo'):
+   app.save_settings();assert app.settings_path.exists()
+  for k,v in META.items():
+   if k in app.vars:app.vars[k].set(v)
+  app.vars['password'].set('test-only');app.direct.set(True)
+  f=Fake();f.close=lambda:None
+  # Delegate stage notification to fake DUT and the real Tk event queue.
+  Real=main.Engine
+  def new_engine(c,m,s,n,p,notify,wait,stopped):
+   def both(k,v):f.notify(k,v);notify(k,v)
+   return Real(c,m,s,n,p,both,lambda _:None,stopped)
+  with patch('main.WebClient',return_value=f),patch('main.ethernet',return_value=NET),patch('main.Engine',side_effect=new_engine):
+   app.start();assert app.running;assert str(app.cfgwidgets[0]['state'])=='disabled';deadline=time.monotonic()+12
+   while app.running and time.monotonic()<deadline:
+    root.update()
+    if app.prompt_pending:app.continue_test()
+    time.sleep(.03)
+   root.update();assert not app.running,app.status.get();assert app.status.get().startswith('PASS'),app.status.get();assert f.post==1;assert len(list((Path(td)/'records').glob('*/Test_Record_Summary.xlsx')))==1
+   assert str(app.cfgwidgets[0]['state'])=='normal'
+  app.close();print('GUI smoke PASS: startup, 800x590 controls, Settings save/restore/lock, operator prompts, worker thread, full simulated run, report write, close.')
+if __name__=='__main__':run_gui()

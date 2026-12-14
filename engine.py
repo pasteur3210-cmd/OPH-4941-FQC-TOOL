@@ -1,0 +1,73 @@
+"""Stage-specific rules, automatic judgments, and operator checkpoints."""
+import datetime as dt,time,copy
+from core import *
+from web_client import net_eval
+
+def now():return dt.datetime.now().astimezone().isoformat(timespec='seconds')
+class Engine:
+ def __init__(self,client,meta,settings,network,prompt,notify=lambda *a:None,wait=time.sleep,stopped=lambda:False):
+  self.c=client; self.meta=meta;self.s=validate_settings(settings);self.network=network;self.prompt=prompt;self.notify=notify;self.wait=wait;self.stopped=stopped;self.rows=[];self.snapshots=[];self.summary={};self.phase='Setup';self.enabled=False
+ def check_stop(self):
+  if self.stopped():raise Abort('Operator stopped test')
+ def row(self,item,expected,actual,result):
+  r=dict(stage=self.phase,item=item,expected=str(expected),actual=str(actual),result=result,time=now());self.rows.append(r);self.notify('row',r);return result
+ def eq(self,item,actual,expected):return self.row(item,expected,actual,'PASS' if actual==expected else 'FAIL')
+ def capture(self,name,d):
+  self.snapshots.append(dict(stage=self.phase,name=name,time=now(),data=dict(d)))
+  return d
+ def step(self,name):self.check_stop();self.phase=name;self.notify('stage',name)
+ def prompt_user(self,text):
+  self.check_stop();self.prompt(text);self.check_stop()
+ def poll(self,fn,condition):
+  # Poll after operator action. Bound time, preserve final valid sample.
+  for i in range(11):
+   self.check_stop();d=fn()
+   if condition(d):return d
+   if i<10:self.wait(1)
+  return d
+ def checks(self,d,idx,expected):
+  for i,e in zip(idx,expected):self.eq(MPS[i],d[MPS[i]],e)
+ def battery_rules(self,b):
+  s=self.s
+  for k,unit,desc,fn in [('SOC','%',f"{s['soc_min']} <= x < {s['soc_max']} %",lambda x:s['soc_min']<=x<s['soc_max']),('SOH','%',f"= {s['soh']} %",lambda x:x==s['soh']),('Pack Voltage','mV',f"{s['pack_min']} <= x <= {s['pack_max']}",lambda x:s['pack_min']<=x<=s['pack_max']),('Minimum Cell Voltage','mV',f"> {s['cell_min']}",lambda x:x>s['cell_min']),('Maximum Cell Voltage','mV',f"< {s['cell_max']}",lambda x:x<s['cell_max'])]:
+   self.row(k,desc,b[k],'PASS' if fn(number(b[k],unit)) else 'FAIL')
+ def off_check(self,m,b,external=True):
+  self.eq('Battery Power',m['Battery Power'],'NO')
+  if external:self.checks(m,[0,1,2],['YES']*3)
+  for k,unit in [('SOC','%'),('SOH','%'),('Pack Voltage','mV'),('Pack Current','mA')]:
+   self.row(k,'0 '+unit,b[k],'PASS' if number(b[k],unit)==0 else 'FAIL')
+ def run(self):
+  try:
+   if self.meta.get('engineering_sample'):self.row('Engineering sample mode','Production mode','Non-release inspection','INCOMPLETE')
+   self.step('Ethernet'); n=self.capture('Windows route / adapter',self.network(self.meta['ip'])); ok=net_eval(n);self.summary['Ethernet Speed']=str(n['SpeedBps']/1000000)+' Mbps';self.row('Link Speed / Status','100 Mbps / Up',self.summary['Ethernet Speed']+' / '+n['Status'],'PASS' if ok else 'FAIL')
+   if not ok:raise DataError('Ethernet precondition failed')
+   self.step('System');d=self.capture('System',self.c.system());self.row('Web Login','Valid MPS status','HTTP 200','PASS');sn=d['Serial Number']; mm=mac(d['MAC Address']);self.summary.update({'FW':d['Firmware Version'],'MCU FW':d['MCU FW Version'],'Web SN':sn,'Web MAC':mm})
+   self.row('SN format','15 ASCII letters/digits, both types',sn,'PASS' if valid_sn(sn) else 'FAIL');a=self.eq('SN match',sn,self.meta['sn']);b=self.eq('MAC match',mm,mac(self.meta['mac']))
+   if a!='PASS' or b!='PASS':raise DataError('DUT identity mismatch; controls blocked')
+   for k,field in [('FW','Firmware Version'),('MCU FW','MCU FW Version')]:self.eq(k,d[field],self.meta[k])
+   self.c.check_maps()
+   self.step('LTE / SIM');lte,sim=lte_states(d);self.summary.update({'LTE Module':lte,'SIM Card':sim,'IMEI':d.get('LTE Module (IMEI)',''),'ICCID':d.get('SIM ICCID','')});self.row('LTE Module','Record only',lte,'RECORD');self.row('SIM Card','Record only',sim,'RECORD')
+   self.step('Initial Power');m=self.capture('Initial MPS',self.c.mps());self.checks(m,[0,1,2,3],['YES','YES','YES','NO']);self.checks(m,[4,5,6],['YES','NO','NO'])
+   if self.s['check_outage']:self.eq(MPS[20],m[MPS[20]],'NO')
+   if any(m[MPS[i]]!=e for i,e in enumerate(['YES','YES','YES','NO','YES','NO','NO'])):raise DataError('Initial supply precondition failed')
+   self.step('PSE Output');m=self.capture('Loaded MPS',self.c.mps());self.checks(m,[0,1,2,3,4],['YES','YES','YES','NO','YES']);self.checks(m,range(10,14),['YES']*4)
+   for k in MPS[16:20]:self.row(k,f"{self.s['pse_min']} <= x <= {self.s['pse_max']} W",m[k],'PASS' if self.s['pse_min']<=number(m[k])<=self.s['pse_max'] else 'FAIL')
+   self.step('Battery Enable');self.enabled=True;self.prompt_user('Turn ON the Battery Switch, then click Continue. Keep AC, RMDU and Solar connected.');m=self.capture('Battery ON MPS',self.poll(self.c.mps,lambda d:d['Battery Power']=='YES'));self.checks(m,range(4),['YES']*4);
+   if m['Battery Power']!='YES':raise DataError('Battery not detected; cannot perform battery inspection')
+   self.step('Door Switch');self.prompt_user('Release the Door Switch (door open), then click Continue.');b=self.capture('Door OPEN',self.poll(self.c.battery,lambda d:d['LID'].lower()=='opened'));self.eq('Door open',b['LID'].lower(),'opened');self.prompt_user('Press and hold the Door Switch, then click Continue. Hold until status is checked.');b=self.capture('Door CLOSED',self.poll(self.c.battery,lambda d:d['LID'].lower()=='closed'));self.eq('Door closed',b['LID'].lower(),'closed')
+   self.step('Battery Inspection');b=self.capture('Battery ON',self.c.battery());self.summary.update({'Battery SN':b['BMSID'],'Battery SOC':b['SOC'],'Battery SOH':b['SOH']});self.battery_rules(b)
+   if not b['BMSID']:self.row('BMSID data availability','Readable identifier','Empty','ERROR')
+   self.step('Battery Shutdown');self.prompt_user('Release Door Switch. Verify external power remains connected. Click Continue to execute Battery Shutdown.');self.row('Shutdown request','200/302/303',self.c.shutdown(sn,mm),'RECORD');self.notify('stage',f'Battery Shutdown — waiting {self.s["shutdown_wait"]} s');self.wait(self.s['shutdown_wait']);self.check_stop();m=self.capture('Shutdown MPS',self.c.mps());b=self.capture('Shutdown Battery',self.c.battery());before=len(self.rows);self.off_check(m,b);self.enabled=False if all(r['result']=='PASS' for r in self.rows[before:]) else True
+   if self.enabled:raise DataError('Shutdown not verified; do not remove AC')
+   self.step('AC to RMDU');self.prompt_user('Remove AC IN only. Keep RMDU and Solar connected. Click Continue.');m=self.capture('AC removed',self.poll(self.c.mps,lambda d:d[MPS[0]]=='NO' and d[MPS[5]]=='YES'));self.checks(m,[0,1,2,3,4,5,6],['NO','YES','YES','NO','NO','YES','NO'])
+   if self.s['check_outage']:self.eq(MPS[20],m[MPS[20]],'YES')
+   if self.s['check_rmdu_pse']:self.checks(m,range(10,14),['YES','YES','NO','NO'])
+   self.step('Final Shipping');self.eq('Battery Power',m['Battery Power'],'NO')
+   self.off_check(m,self.capture('Final Battery',self.c.battery()),False)
+   d=self.capture('Final identity',self.c.system());self.eq('Final SN',d['Serial Number'],sn);self.eq('Final MAC',mac(d['MAC Address']),mm);self.check_stop()
+  except Abort as e:self.row('Test completion','Completed',str(e) or 'Operator stopped','INCOMPLETE')
+  except Exception as e:
+   # Do not log request URLs, credentials, token or response bodies.
+   self.row('Test completion','Completed',str(e) if isinstance(e,DataError) else type(e).__name__,'ERROR')
+  if self.enabled:self.row('Battery safety','Disabled verified','Not verified; keep external power, contact engineer','ERROR')
+  return dict(meta=self.meta,settings=self.s,rows=self.rows,snapshots=self.snapshots,summary=self.summary,overall=overall(self.rows),version=VERSION)

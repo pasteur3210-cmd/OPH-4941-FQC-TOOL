@@ -1,0 +1,93 @@
+"""Two per-test workbooks and a rebuildable cumulative master. No secret inputs."""
+import os, json, uuid, datetime as dt, tempfile, re
+from pathlib import Path
+from openpyxl import Workbook
+from openpyxl.styles import Font,PatternFill,Alignment
+from openpyxl.utils import get_column_letter
+from core import atomic_json,VERSION
+
+def safe(v):
+ if isinstance(v,str) and v.startswith(('=','+','-','@')):return "'"+v
+ return v
+
+def sheet(wb,name,headers,rows):
+ ws=wb.active if wb.active.title=='Sheet' else wb.create_sheet();ws.title=name
+ ws.append(headers)
+ for row in rows:ws.append([safe(v) for v in row])
+ for c in ws[1]:c.fill=PatternFill('solid',fgColor='163A5F');c.font=Font(color='FFFFFF',bold=True);c.alignment=Alignment(wrap_text=True)
+ for r in ws.iter_rows(min_row=2):
+  for c in r:
+   c.alignment=Alignment(vertical='top',wrap_text=True)
+   if c.value in ('PASS','FAIL','ERROR','INCOMPLETE'):
+    c.font=Font(bold=True,color='17643B' if c.value=='PASS' else '9C2525');c.fill=PatternFill('solid',fgColor='E2F0E6' if c.value=='PASS' else 'FCE8E6')
+ for i,col in enumerate(ws.columns,1):ws.column_dimensions[get_column_letter(i)].width=min(62,max(14,max(len(str(c.value or '')) for c in col)+2))
+ ws.freeze_panes='A2';ws.auto_filter.ref=ws.dimensions;ws.sheet_view.showGridLines=False
+ return ws
+
+def save(wb,path):
+ path=Path(path); fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.xlsx');os.close(fd)
+ try:wb.save(tmp);os.replace(tmp,path)
+ finally:
+  if os.path.exists(tmp):os.unlink(tmp)
+
+def stage_results(r):
+ from core import overall
+ stages=['Ethernet','System','LTE / SIM','Initial Power','PSE Output','Battery Enable','Door Switch','Battery Inspection','Battery Shutdown','AC to RMDU','Final Shipping']
+ out={}
+ for s in stages:
+  rows=[x for x in r['rows'] if x['stage']==s];out[s]=('RECORD' if rows and all(x['result']=='RECORD' for x in rows) else overall(rows))
+ return out
+
+def summary_data(r):
+ m=r['meta'];s=r['summary'];d={'Test ID':r['id'],'Test Time':r['time'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'PO':m.get('po',''),'MO':m.get('mo',''),'BOM':m.get('bom',''),'Customer':m.get('customer',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'SIM Card':s.get('SIM Card','')}
+ d.update(stage_results(r));d['Overall Result']=r['overall'];d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));return d
+
+def detail_rows(r):
+ return [[s['stage'],s['name'],s['time'],k,v] for s in r['snapshots'] for k,v in s['data'].items()]
+
+def write_pair(r,directory):
+ d=summary_data(r);w=Workbook();sheet(w,'Summary',['Parameter','Value'],list(d.items()));save(w,directory/'Test_Record_Summary.xlsx')
+ w=Workbook();sheet(w,'Identity',['Parameter','Value'],list(d.items()));sheet(w,'Judgments',['Stage','Item','Expected','Actual','Result','Time'],[[x[k] for k in ('stage','item','expected','actual','result','time')] for x in r['rows']]);sheet(w,'Web and PC Snapshots',['Stage','Source','Time','Parameter','Value'],detail_rows(r));sheet(w,'Settings',['Setting','Value'],list(r['settings'].items()));save(w,directory/'Detail_Check_Info.xlsx')
+
+def rebuild_master(root):
+ data=[];ids=set()
+ for p in sorted(Path(root).glob('*/result.json')):
+  r=json.loads(p.read_text(encoding='utf-8'))
+  if r.get('record_state')!='complete':continue
+  if r['id'] in ids:continue
+  ids.add(r['id']);data.append(summary_data(r))
+ if not data:return
+ w=Workbook();keys=list(data[0]);sheet(w,'All Tests',keys,[[d.get(k,'') for k in keys] for d in data]);save(w,Path(root)/'FQC_Master_Record.xlsx')
+
+def persist(root,r):
+ root=Path(root);r['id']=uuid.uuid4().hex;r['time']=dt.datetime.now().astimezone().isoformat(timespec='seconds');sn=re.sub('[^A-Za-z0-9_-]','_',r['meta']['sn'])[:32];directory=root/(sn+'_'+dt.datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+r['id'][:8]);directory.mkdir(parents=True)
+ r['record_state']='pending';atomic_json(directory/'result.json',r);atomic_json(directory/'settings_snapshot.json',r['settings'])
+ try:
+  write_pair(r,directory);r['record_state']='complete';atomic_json(directory/'result.json',r);rebuild_master(root)
+ except Exception as e:
+  r['record_state']='pending';r['overall']='ERROR';r['rows'].append(dict(stage='Record',item='File save',expected='Complete',actual=type(e).__name__,result='ERROR',time=r['time']));atomic_json(directory/'result.json',r)
+  try:write_pair(r,directory)
+  except Exception:pass
+ finally:
+  for filename in ('execution.log','test.log','debug.log'):
+   with (directory/filename).open('w',encoding='utf-8') as f:
+    f.write(f'OPH-4941 V{VERSION} | {r["id"]} | {r["overall"]}\n')
+    for x in r['rows']:f.write(' | '.join(str(x[k]) for k in ('time','stage','item','expected','actual','result'))+'\n')
+    if filename=='debug.log':f.write(json.dumps(r['snapshots'],ensure_ascii=False,indent=2))
+ return directory
+
+def repair_records(root):
+ """Re-create pending report pairs as ERROR, never silently upgrade old tests."""
+ root=Path(root);repaired=[]
+ for p in sorted(root.glob('*/result.json')):
+  r=json.loads(p.read_text(encoding='utf-8'))
+  if r.get('record_state')=='complete':continue
+  r['overall']='ERROR'
+  if not any(x['stage']=='Record' and x['result']=='ERROR' for x in r['rows']):r['rows'].append(dict(stage='Record',item='Recovered interrupted record',expected='Complete',actual='Recovered; retest required',result='ERROR',time=r['time']))
+  atomic_json(p,r);write_pair(r,p.parent);r['record_state']='complete';atomic_json(p,r);repaired.append(p)
+ try:rebuild_master(root)
+ except Exception:
+  for p in repaired:
+   r=json.loads(p.read_text(encoding='utf-8'));r['record_state']='pending';atomic_json(p,r)
+  raise
+ return len(repaired)

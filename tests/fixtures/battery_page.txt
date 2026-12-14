@@ -1,0 +1,146 @@
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html">
+<meta http-equiv="Pragma" content="no-cache">
+<meta HTTP-equiv="Cache-Control" content="no-cache">
+<meta HTTP-EQUIV="Expires" CONTENT="Mon, 01 Jan 1990 00:00:01 GMT">
+
+<title>Battery Info</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8"><script type="text/javascript" src="/util_gw.js"> </script><SCRIPT language=Javascript src=/language_en.js></SCRIPT>
+<link href="/style.css" rel="stylesheet" type="text/css">
+<SCRIPT language=Javascript src="language_en.js"></SCRIPT>
+</head>		
+
+<SCRIPT>
+    async function refreshValue() {
+        try {
+            // Fetch data from the relative URI
+            const response = await fetch('/rrph_battery_status.htm');
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            // Parse the response as plain text, await it.
+            const data = await response.text();
+            const info = data.split('\n');
+            // Perform actions based on the data value
+            const ids = [
+                "oph4941_master_lid", "oph4941_battery_bmsid","oph4941_battery_hwversion", "oph4941_battery_swversion",
+                "oph4941_battery_cyclecount", "oph4941_battery_soc", "oph4941_battery_soh", "oph4941_battery_packvoltage", "oph4941_battery_packcurrent",
+                "oph4941_battery_mincellvoltage", "oph4941_battery_maxcellvoltage", "oph4941_battery_mincelltemperature", 
+                "oph4941_battery_maxcelltemperature", "oph4941_battery_charging_status"
+            ];
+            // Update the HTML elements
+            for (let i = 0; i < ids.length; i++) {
+                const element = document.getElementById(ids[i]);
+                if (element) {
+                    element.style.fontSize = "1em";
+                    element.innerHTML = info[i] || ""; // Set content or empty string if info[i] is undefined
+                }
+            }
+        } catch (error) {
+            console.error('Error fetching the value:', error);
+            document.getElementById(ids[0]).textContent = 'Error fetching data';
+        }
+    }
+
+
+	function LoadSetting()
+	{
+		refreshValue();
+		setInterval(refreshValue, 1000); // Refresh timer 
+	}
+	function ApplyChanges()
+	{
+	}
+</SCRIPT>	
+<body onload="LoadSetting();">
+<blockquote>
+<form action=/boafrm/formOPH494xBattery method=POST name="OPH494xBattery">
+<!-- //<< [CLAUDE] antony.wu : add Battery Shutdown button, 2026/05/12 -->
+<input type="hidden" name="submit-url" value="/rrph_battery.htm">
+<!-- //>> [CLAUDE] add Battery Shutdown button, End -->
+<h2>Battery Status</h2>
+
+<table border=0 width="400" cellspacing=0 cellpadding=0>
+<tr><td><font size=2>
+ This page shows the OPH-4941 Battery Status.
+</font></td></tr>
+
+
+
+<tr><td><hr size=1 noshade align=top><br></td></tr>
+</table>
+
+<table width=80% border=0>
+	<tr>
+		<td width=100% colspan="2" class="tbl_title">Battery Information</td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>LID</b></td>
+    <td width=60% id="oph4941_master_lid" ></td>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>BMSID</b></td>
+    <td width=60% id="oph4941_battery_bmsid" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>HW Version</b></td>
+    <td width=60% id="oph4941_battery_hwversion" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>SW Version</b></td>
+    <td width=60% id="oph4941_battery_swversion" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Cycle Count</b></td>
+    <td width=60% id="oph4941_battery_cyclecount" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>SOC</b></td>
+    <td width=60% id="oph4941_battery_soc" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>SOH</b></td>
+    <td width=60% id="oph4941_battery_soh" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Pack Voltage</b></td>
+    <td width=60% id="oph4941_battery_packvoltage" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Pack Current</b></td>
+    <td width=60% id="oph4941_battery_packcurrent" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Minimum Cell Voltage</b></td>
+    <td width=60% id="oph4941_battery_mincellvoltage" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Maximum Cell Voltage</b></td>
+    <td width=60% id="oph4941_battery_maxcellvoltage" ></td>
+	</tr>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Minimum Cell Temperature</b></td>
+    <td width=60% id="oph4941_battery_mincelltemperature" ></td>
+	</tr>
+	<tr bgcolor="#EEEEEE">
+		<td width=40%><font size=2><b>Maximum Cell Temperature</b></td>
+    <td width=60% id="oph4941_battery_maxcelltemperature" ></td>
+	<tr bgcolor="#DDDDDD">
+		<td width=40%><font size=2><b>Battery Charging Status</b></td>
+    <td width=60% id="oph4941_battery_charging_status" ></td>
+	</tr>
+<!-- //<< [CLAUDE] antony.wu : add Battery Shutdown button, 2026/05/12 -->
+	<tr>
+		<td width=40%><font size=2><b>Battery Shutdown</b></td>
+		<td width=60%><input type="submit" name="batteryShutdown" value="Shutdown"></td>
+	</tr>
+<!-- //>> [CLAUDE] add Battery Shutdown button, End -->
+	</tr>
+</table>
+<br> 
+ 
+<input type="hidden" name="csrftoken" value="FIXTURE_TOKEN">
+</form>  
+</blockquote>	
+</body>	
+</html>

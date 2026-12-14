@@ -1,0 +1,57 @@
+"""Allowlisted local DUT reads and one guarded shutdown POST."""
+import ipaddress,json,subprocess
+import requests
+from requests.auth import HTTPBasicAuth
+from bs4 import BeautifulSoup
+from core import *
+
+class WebClient:
+ def __init__(self,host,user,password):
+  ip=ipaddress.IPv4Address(host)
+  if not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_multicast:raise DataError('Local DUT IPv4 required')
+  self.base='http://'+str(ip); self.session=requests.Session(); self.session.trust_env=False; self.session.auth=HTTPBasicAuth(user,password)
+ def get(self,path):
+  if path not in ('/home.htm','/status.htm','/rrph_select.htm','/rrph_battery.htm','/rrph_select_status.htm','/rrph_battery_status.htm'):raise DataError('Read path not allowed')
+  r=self.session.get(self.base+path,timeout=(4,8),allow_redirects=False,headers={'Cache-Control':'no-cache'})
+  if r.status_code!=200:raise DataError('GET '+path+' HTTP '+str(r.status_code))
+  return r.text
+ def system(self):return parse_system(self.get('/status.htm'))
+ def check_maps(self):
+  verify_mapping(self.get('/rrph_select.htm'),MPS_IDS);verify_mapping(self.get('/rrph_battery.htm'),BAT_IDS)
+ def mps(self):return parse_mps(self.get('/rrph_select_status.htm'))
+ def battery(self):return parse_battery(self.get('/rrph_battery_status.htm'))
+ def shutdown(self,sn,expected_mac):
+  # Re-read identity and external power immediately before the only write.
+  d=self.system()
+  if d['Serial Number']!=sn or mac(d['MAC Address'])!=mac(expected_mac):raise DataError('DUT identity changed; shutdown blocked')
+  m=self.mps()
+  if any(m[k]!='YES' for k in MPS[:3]) or m[MPS[4]]!='YES' or m[MPS[3]]!='YES':raise DataError('Unsafe shutdown precondition')
+  html=self.get('/rrph_battery.htm');verify_mapping(html,BAT_IDS)
+  form=BeautifulSoup(html,'html.parser').find('form',attrs={'action':'/boafrm/formOPH494xBattery'})
+  if not form:raise DataError('Shutdown form missing')
+  token=form.find('input',attrs={'name':'csrftoken'}); submit=form.find('input',attrs={'name':'submit-url'}); btn=form.find('input',attrs={'name':'batteryShutdown'})
+  if not token or not token.get('value') or not submit or submit.get('value')!='/rrph_battery.htm' or not btn or btn.get('value')!='Shutdown':raise DataError('Shutdown form mismatch')
+  r=self.session.post(self.base+'/boafrm/formOPH494xBattery',data={'submit-url':'/rrph_battery.htm','batteryShutdown':'Shutdown','csrftoken':token['value']},timeout=(4,8),allow_redirects=False)
+  if r.status_code not in (200,302,303):raise DataError('Shutdown HTTP '+str(r.status_code))
+  return r.status_code
+ def close(self):self.session.close()
+
+def net_eval(d):
+ if not isinstance(d,dict) or not d.get('InterfaceIndex') or not d.get('IPAddress') or d.get('NextHop')!='0.0.0.0' or (d.get('IfType')!=6 if 'IfType' in d else d.get('MediaType') not in ('802.3','Ethernet','802_3')):raise DataError('DUT on-link physical Ethernet not identified')
+ if type(d.get('SpeedBps')) not in (int,float) or not math.isfinite(d['SpeedBps']) or d['SpeedBps']<0:raise DataError('Invalid link speed')
+ if 'ReceiveBps' in d and (type(d['ReceiveBps']) not in (int,float) or not math.isfinite(d['ReceiveBps']) or d['ReceiveBps']<0):raise DataError('Invalid receive speed')
+ return (d.get('OperationalStatus')==1 if 'OperationalStatus' in d else d.get('Status')=='Up') and d['SpeedBps']==100000000 and d.get('ReceiveBps',d['SpeedBps'])==100000000
+
+def ethernet(host):
+ host=str(ipaddress.IPv4Address(host))
+ # Use CIM numeric transmit/receive speeds rather than localized display strings.
+ script=r'''$ErrorActionPreference='Stop'; $r=@(Find-NetRoute -RemoteIPAddress 'HOST'); $ip=@($r | Where-Object {$_.IPAddress}); $route=@($r | Where-Object {$_.DestinationPrefix}); if($ip.Count -ne 1 -or $route.Count -ne 1 -or $ip[0].InterfaceIndex -ne $route[0].InterfaceIndex){throw 'Ambiguous DUT route'}; $a=@(Get-NetAdapter -Physical | Where-Object {$_.InterfaceIndex -eq $ip[0].InterfaceIndex}); if($a.Count -ne 1){throw 'Physical adapter not found'}; $a=$a[0]; $c=Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter | Where-Object {$_.InterfaceIndex -eq $a.InterfaceIndex}; if(@($c).Count -ne 1){throw 'CIM adapter not found'}; $speed=$c.TransmitLinkSpeed; if($null -eq $speed){throw 'Speed missing'}; [pscustomobject]@{Name=$a.Name;InterfaceIndex=$a.InterfaceIndex;IPAddress=$ip[0].IPAddress;NextHop=$route[0].NextHop;DestinationPrefix=$route[0].DestinationPrefix;Status=[string]$a.Status;MediaType=[string]$a.MediaType;IfType=[int]$c.InterfaceType;OperationalStatus=[int]$c.InterfaceOperationalStatus;SpeedBps=[long]$speed;ReceiveBps=[long]$c.ReceiveLinkSpeed}|ConvertTo-Json -Compress'''.replace('HOST',host)
+ script='[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; '+script
+ p=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],capture_output=True,timeout=25,encoding='utf-8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+ if p.returncode:raise DataError('PowerShell route/adapter query failed')
+ d=json.loads(p.stdout);net_eval(d)
+ try:
+  network=ipaddress.IPv4Network(d['DestinationPrefix'],strict=False)
+  if ipaddress.IPv4Address(host) not in network or ipaddress.IPv4Address(d['IPAddress']) not in network or d['IPAddress']==host:raise ValueError()
+ except (KeyError,ValueError):raise DataError('DUT route is not on the PC IPv4 subnet')
+ return d

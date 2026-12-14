@@ -1,0 +1,21 @@
+<font color=blue>YES</font>
+<font color=blue>YES</font>
+<font color=blue>YES</font>
+NO
+<font color=blue>YES</font>
+NO
+NO
+NO
+NO
+NO
+<font color=blue>YES</font>
+<font color=blue>YES</font>
+<font color=blue>YES</font>
+<font color=blue>YES</font>
+0
+0
+40
+1
+1
+1
+NO
