@@ -125,7 +125,7 @@ def test_post_guard(monkeypatch):
  assert len(calls)==1
 @pytest.mark.parametrize('code',[401,302,500])
 def test_get_http_errors(monkeypatch,code):
- c=WebClient('192.168.1.1','test','secret');monkeypatch.setattr(c.session,'get',lambda *a,**k:type('R',(),{'status_code':code})())
+ c=WebClient('192.168.1.1','test','secret');c.logged_in=True;monkeypatch.setattr(c.session,'get',lambda *a,**k:type('R',(),{'status_code':code,'headers':{}})())
  with pytest.raises(DataError):c.get('/status.htm')
 
 def test_ethernet_json_mock(monkeypatch):

@@ -29,7 +29,7 @@ class GuiDiagnostics:
         self.alerted = False
         self.closed = False
         self._lock = threading.Lock()
-        self.log('GUI_DIAGNOSTICS_START version=V1.0.0')
+        self.log('GUI_DIAGNOSTICS_START version=V1.0.1')
 
     def log(self, event, **fields):
         arguments = ' '.join(f'{key}={str(value)!r}' for key, value in fields.items())

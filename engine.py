@@ -69,5 +69,7 @@ class Engine:
   except Exception as e:
    # Do not log request URLs, credentials, token or response bodies.
    self.row('Test completion','Completed',str(e) if isinstance(e,DataError) else type(e).__name__,'ERROR')
+  if hasattr(self.c,'login_trace'):
+   for i,event in enumerate(self.c.login_trace,1):self.capture('HTTP trace '+str(i),event)
   if self.enabled:self.row('Battery safety','Disabled verified','Not verified; keep external power, contact engineer','ERROR')
   return dict(meta=self.meta,settings=self.s,rows=self.rows,snapshots=self.snapshots,summary=self.summary,overall=overall(self.rows),version=VERSION)

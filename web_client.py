@@ -2,6 +2,7 @@
 import ipaddress,json,subprocess
 import requests
 from requests.auth import HTTPBasicAuth
+from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from core import *
 
@@ -9,11 +10,36 @@ class WebClient:
  def __init__(self,host,user,password):
   ip=ipaddress.IPv4Address(host)
   if not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_multicast:raise DataError('Local DUT IPv4 required')
-  self.base='http://'+str(ip); self.session=requests.Session(); self.session.trust_env=False; self.session.auth=HTTPBasicAuth(user,password)
+  self.base='http://'+str(ip); self.session=requests.Session(); self.session.trust_env=False; self.auth=HTTPBasicAuth(user,password); self.session.auth=self.auth
+  self.logged_in=False; self.login_trace=[]
+ def _read(self,path,anonymous=False):
+  # Explicitly suppress Basic auth for the initial challenge, not subsequent reads.
+  kw={'auth':lambda req:req} if anonymous else {}
+  r=self.session.get(self.base+path,timeout=(4,8),allow_redirects=False,headers={'Cache-Control':'no-cache'},**kw)
+  if len(self.login_trace)<100:
+   self.login_trace.append({'path':path,'http':r.status_code,'anonymous':anonymous,'basic_challenge':r.headers.get('WWW-Authenticate','').lower().startswith('basic'),'session_cookie':any(c.name=='sessionid' for c in self.session.cookies)})
+  return r
+ def login(self):
+  if self.logged_in:return
+  # Match captured browser sequence: unauthenticated home challenge, then authenticated home.
+  r=self._read('/home.htm',anonymous=True)
+  if r.status_code==401:
+   if not r.headers.get('WWW-Authenticate','').lower().startswith('basic'):raise DataError('Login challenge is not HTTP Basic')
+  elif r.status_code not in (200,301,302,303,307,308):raise DataError('Login challenge /home.htm HTTP '+str(r.status_code))
+  r=self._read('/home.htm')
+  # Only follow known same-DUT homepage redirects; never forward credentials elsewhere.
+  if r.status_code in (301,302,303,307,308):
+   location=r.headers.get('Location',''); u=urlsplit(location)
+   if u.query or u.fragment or (u.netloc and (u.scheme!='http' or u.netloc!=urlsplit(self.base).netloc)) or u.path not in ('/','/home.htm'):raise DataError('Unexpected login redirect')
+   r=self._read('/home.htm')
+  if r.status_code==401:raise DataError('Login /home.htm HTTP 401; verify credentials or DUT session policy')
+  if r.status_code!=200:raise DataError('Login /home.htm HTTP '+str(r.status_code))
+  self.logged_in=True
  def get(self,path):
   if path not in ('/home.htm','/status.htm','/rrph_select.htm','/rrph_battery.htm','/rrph_select_status.htm','/rrph_battery_status.htm'):raise DataError('Read path not allowed')
-  r=self.session.get(self.base+path,timeout=(4,8),allow_redirects=False,headers={'Cache-Control':'no-cache'})
-  if r.status_code!=200:raise DataError('GET '+path+' HTTP '+str(r.status_code))
+  self.login()
+  r=self._read(path)
+  if r.status_code!=200:raise DataError('GET '+path+' HTTP '+str(r.status_code)+' after home login')
   return r.text
  def system(self):return parse_system(self.get('/status.htm'))
  def check_maps(self):
