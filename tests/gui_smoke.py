@@ -11,7 +11,7 @@ from core import DEFAULTS
 def run_gui():
  with tempfile.TemporaryDirectory() as td:
   main.ROOT=Path(td);root=tk.Tk();app=App(root);root.update();root.geometry('800x590');root.update();assert app.start_btn.winfo_ismapped();assert app.stop_btn.winfo_ismapped();assert app.start_btn.winfo_rooty()+app.start_btn.winfo_height()<=root.winfo_rooty()+root.winfo_height();root.geometry('1060x720');root.update()
-  assert app.nb.tab(1,'text')=='Settings';assert app.nb.tab(2,'text')=='Test Records';app.cfgvars['soc_min'].set('40');app.restore();assert float(app.cfgvars['soc_min'].get())==45
+  assert app.nb.tab(1,'text')=='Production Data';assert app.nb.tab(2,'text')=='Settings';assert app.nb.tab(3,'text')=='Test Records';assert set(app.field_entries)=={'po','sn','mac','ip'};assert app.action_panel.winfo_ismapped();app.cfgvars['soc_min'].set('40');app.restore();assert float(app.cfgvars['soc_min'].get())==45
   with patch('main.messagebox.showinfo'):
    app.save_settings();assert app.settings_path.exists()
   for k,v in META.items():
@@ -25,11 +25,13 @@ def run_gui():
    return Real(c,m,s,n,p,both,lambda _:None,stopped)
   with patch('main.WebClient',return_value=f),patch('main.ethernet',return_value=NET),patch('main.Engine',side_effect=new_engine):
    app.start();assert app.running;assert str(app.cfgwidgets[0]['state'])=='disabled';deadline=time.monotonic()+12
+   seen=[]
    while app.running and time.monotonic()<deadline:
     root.update()
-    if app.prompt_pending:app.continue_test()
+    if app.prompt_pending:
+     assert app.nb.select()==str(app.test);assert app.action_title.get()=='OPERATOR ACTION REQUIRED';assert app.instruction.winfo_ismapped();assert app.cont.winfo_ismapped();assert app.action_text.get();assert str(app.cont['state'])=='normal';seen.append(app.cont.cget('text'));app.continue_test()
     time.sleep(.03)
    root.update();assert not app.running,app.status.get();assert app.status.get().startswith('PASS'),app.status.get();assert f.post==1;assert len(list((Path(td)/'records').glob('*/Test_Record_Summary.xlsx')))==1
-   assert str(app.cfgwidgets[0]['state'])=='normal'
+   assert seen==['CHECK BATTERY ON','CHECK DOOR OPEN','CHECK DOOR CLOSED','SHUTDOWN BATTERY','CHECK RMDU SWITCHING'];assert str(app.cfgwidgets[0]['state'])=='normal'
   app.close();print('GUI smoke PASS: startup, 800x590 controls, Settings save/restore/lock, operator prompts, worker thread, full simulated run, report write, close.')
 if __name__=='__main__':run_gui()

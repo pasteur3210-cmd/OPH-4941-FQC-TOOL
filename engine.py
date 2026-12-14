@@ -16,12 +16,17 @@ class Engine:
   self.snapshots.append(dict(stage=self.phase,name=name,time=now(),data=dict(d)))
   return d
  def step(self,name):self.check_stop();self.phase=name;self.notify('stage',name)
- def prompt_user(self,text):
-  self.check_stop();self.prompt(text);self.check_stop()
- def poll(self,fn,condition):
-  # Poll after operator action. Bound time, preserve final valid sample.
+ def prompt_user(self,text,button):
+  self.check_stop();instruction={'stage':self.phase,'text':text,'button':button}
+  self.capture('Operator instruction',instruction);self.prompt(instruction);self.check_stop()
+  self.capture('Operator acknowledged',{'button':button})
+ def poll(self,fn,condition,fields=(),target=''):
+  # 11 reads, up to ten one-second inter-read waits (HTTP latency is additional).
   for i in range(11):
-   self.check_stop();d=fn()
+   self.check_stop();d=fn();self.check_stop()
+   if fields:
+    sample={k:d[k] for k in fields};self.capture('Poll sample',{'attempt':i+1,**sample})
+    self.notify('poll',f"Reading {i+1}/11 | "+' / '.join(f'{k}: {v}' for k,v in sample.items())+f' | Target: {target}')
    if condition(d):return d
    if i<10:self.wait(1)
   return d
@@ -52,14 +57,22 @@ class Engine:
    if any(m[MPS[i]]!=e for i,e in enumerate(['YES','YES','YES','NO','YES','NO','NO'])):raise DataError('Initial supply precondition failed')
    self.step('PSE Output');m=self.capture('Loaded MPS',self.c.mps());self.checks(m,[0,1,2,3,4],['YES','YES','YES','NO','YES']);self.checks(m,range(10,14),['YES']*4)
    for k in MPS[16:20]:self.row(k,f"{self.s['pse_min']} <= x <= {self.s['pse_max']} W",m[k],'PASS' if self.s['pse_min']<=number(m[k])<=self.s['pse_max'] else 'FAIL')
-   self.step('Battery Enable');self.enabled=True;self.prompt_user('Turn ON the Battery Switch, then click Continue. Keep AC, RMDU and Solar connected.');m=self.capture('Battery ON MPS',self.poll(self.c.mps,lambda d:d['Battery Power']=='YES'));self.checks(m,range(4),['YES']*4);
-   if m['Battery Power']!='YES':raise DataError('Battery not detected; cannot perform battery inspection')
-   self.step('Door Switch');self.prompt_user('Release the Door Switch (door open), then click Continue.');b=self.capture('Door OPEN',self.poll(self.c.battery,lambda d:d['LID'].lower()=='opened'));self.eq('Door open',b['LID'].lower(),'opened');self.prompt_user('Press and hold the Door Switch, then click Continue. Hold until status is checked.');b=self.capture('Door CLOSED',self.poll(self.c.battery,lambda d:d['LID'].lower()=='closed'));self.eq('Door closed',b['LID'].lower(),'closed')
+   self.step('Battery Enable');self.enabled=True
+   self.prompt_user('Turn ON the physical Battery Switch. Keep AC, RMDU and Solar connected. Then click CHECK BATTERY ON.','CHECK BATTERY ON')
+   m=self.capture('Battery ON attempt 1',self.poll(self.c.mps,lambda d:d['Battery Power']=='YES',('Battery Power',),'YES'))
+   if m['Battery Power']!='YES':
+    # A premature acknowledgement is not a final product failure. Offer one bounded retry.
+    self.prompt_user('Battery Power is still NO. Verify the physical Battery Switch is ON. Keep all external supplies connected. Click RECHECK BATTERY ON once ready.','RECHECK BATTERY ON')
+    m=self.capture('Battery ON attempt 2',self.poll(self.c.mps,lambda d:d['Battery Power']=='YES',('Battery Power',),'YES'))
+   self.capture('Battery ON MPS',m);self.checks(m,range(4),['YES']*4)
+   if m['Battery Power']!='YES':raise DataError('Battery not detected after recheck; cannot perform battery inspection')
+   self.step('Door Switch');self.prompt_user('Leave the door open and release the Door Switch. Click CHECK DOOR OPEN.','CHECK DOOR OPEN');b=self.capture('Door OPEN',self.poll(self.c.battery,lambda d:d['LID'].lower()=='opened',('LID',),'OPENED'));self.eq('Door open',b['LID'].lower(),'opened')
+   self.prompt_user('Press and HOLD the Door Switch by hand. Click CHECK DOOR CLOSED. Keep holding until the next instruction appears.','CHECK DOOR CLOSED');b=self.capture('Door CLOSED',self.poll(self.c.battery,lambda d:d['LID'].lower()=='closed',('LID',),'closed'));self.eq('Door closed',b['LID'].lower(),'closed')
    self.step('Battery Inspection');b=self.capture('Battery ON',self.c.battery());self.summary.update({'Battery SN':b['BMSID'],'Battery SOC':b['SOC'],'Battery SOH':b['SOH']});self.battery_rules(b)
    if not b['BMSID']:self.row('BMSID data availability','Readable identifier','Empty','ERROR')
-   self.step('Battery Shutdown');self.prompt_user('Release Door Switch. Verify external power remains connected. Click Continue to execute Battery Shutdown.');self.row('Shutdown request','200/302/303',self.c.shutdown(sn,mm),'RECORD');self.notify('stage',f'Battery Shutdown — waiting {self.s["shutdown_wait"]} s');self.wait(self.s['shutdown_wait']);self.check_stop();m=self.capture('Shutdown MPS',self.c.mps());b=self.capture('Shutdown Battery',self.c.battery());before=len(self.rows);self.off_check(m,b);self.enabled=False if all(r['result']=='PASS' for r in self.rows[before:]) else True
+   self.step('Battery Shutdown');self.prompt_user('Release the Door Switch. Keep AC, RMDU and Solar connected. Click SHUTDOWN BATTERY to let the tool disable the battery.','SHUTDOWN BATTERY');self.row('Shutdown request','200/302/303',self.c.shutdown(sn,mm),'RECORD');self.notify('stage',f'Battery Shutdown — waiting {self.s["shutdown_wait"]} s');self.wait(self.s['shutdown_wait']);self.check_stop();m=self.capture('Shutdown MPS',self.c.mps());b=self.capture('Shutdown Battery',self.c.battery());before=len(self.rows);self.off_check(m,b);self.enabled=False if all(r['result']=='PASS' for r in self.rows[before:]) else True
    if self.enabled:raise DataError('Shutdown not verified; do not remove AC')
-   self.step('AC to RMDU');self.prompt_user('Remove AC IN only. Keep RMDU and Solar connected. Click Continue.');m=self.capture('AC removed',self.poll(self.c.mps,lambda d:d[MPS[0]]=='NO' and d[MPS[5]]=='YES'));self.checks(m,[0,1,2,3,4,5,6],['NO','YES','YES','NO','NO','YES','NO'])
+   self.step('AC to RMDU');self.prompt_user('Battery shutdown verified. Remove AC IN ONLY using the approved fixture. Keep RMDU and Solar connected. Then click CHECK RMDU SWITCHING.','CHECK RMDU SWITCHING');m=self.capture('AC removed',self.poll(self.c.mps,lambda d:d[MPS[0]]=='NO' and d[MPS[5]]=='YES',('Adapter Power','RMDU Efuse R(1)'),'NO / YES'));self.checks(m,[0,1,2,3,4,5,6],['NO','YES','YES','NO','NO','YES','NO'])
    if self.s['check_outage']:self.eq(MPS[20],m[MPS[20]],'YES')
    if self.s['check_rmdu_pse']:self.checks(m,range(10,14),['YES','YES','NO','NO'])
    self.step('Final Shipping');self.eq('Battery Power',m['Battery Power'],'NO')

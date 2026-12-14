@@ -10,3 +10,9 @@
 - Battery limits, four PSE outputs, AC-to-RMDU switching, mandatory final battery verification; optional outage/RMDU PSE checks default off.
 - Summary/Detail XLSX + cumulative master, independent Battery ON/Shutdown snapshots, settings history, repair of pending records as ERROR, identity protection, non-release engineering sample mode.
 - Regression iteration: added safe cancellation when battery may be enabled, numeric network checks, final recheck, record recovery. See QA report for executed tests and limitations.
+
+## V1.0.2 — guided operator workflow
+- Main page retains PO, SN, MAC and DUT IP; other production fields, login and fixture confirmation are in Production Data. Shared PO, no stored password.
+- Dedicated high-visibility action panel, step progress, action-specific buttons, live read attempts; final status no longer replaced by a long path. Prompt and acknowledgment events are timestamped.
+- Battery ON: 11 reads with ten one-second waits, then one explicit recheck opportunity before final FAIL/ERROR. No control or AC removal if battery state is unverified. Door and AC checks show live feedback. Shutdown timing, safety guards and specification limits are unchanged.
+- V1.0.1 field record confirmed successful login and 100 Mbps. Actual battery remained NO after the first poll; physical cause unknown. PSE values 28/1/0/1 W failed the approved spec; sample SN remained 12 characters. No relaxed acceptance rules.

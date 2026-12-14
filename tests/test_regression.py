@@ -182,3 +182,53 @@ def test_repair_pending(tmp_path,monkeypatch):
 
 def test_engineering_sample_not_release():
  f=Fake();e=Engine(f,dict(META,engineering_sample=True),DEFAULTS,lambda _:NET,lambda _:None,f.notify,lambda _:None);r=e.run();assert r['overall']=='INCOMPLETE';assert f.post==1
+
+class BatteryNotReady(Fake):
+ def __init__(self):super().__init__();self.ready=False
+ def mps(self):
+  d=super().mps()
+  if self.stage==2 and not self.ready:d['Battery Power']='NO'
+  return d
+
+def test_early_ack_battery_recheck_success():
+ f=BatteryNotReady();prompts=[]
+ def action(p):
+  prompts.append(p['button'])
+  if p['button']=='RECHECK BATTERY ON':f.ready=True
+ r,_,w=run(f,prompt=action)
+ assert r['overall']=='PASS' and f.post==1
+ assert prompts[:2]==['CHECK BATTERY ON','RECHECK BATTERY ON']
+ assert w==[1]*10+[10]
+ assert next(x for x in r['snapshots'] if x['name']=='Battery ON attempt 1')['data']['Battery Power']=='NO'
+ assert next(x for x in r['snapshots'] if x['name']=='Battery ON attempt 2')['data']['Battery Power']=='YES'
+ assert not any(x['result']=='FAIL' for x in r['rows'])
+ assert len([x for x in r['snapshots'] if x['name']=='Operator acknowledged'])==6
+
+def test_battery_still_off_after_recheck_blocks_control():
+ f=BatteryNotReady();prompts=[]
+ r,_,w=run(f,prompt=lambda p:prompts.append(p['button']))
+ assert r['overall']=='ERROR' and f.post==0 and w==[1]*20
+ assert prompts==['CHECK BATTERY ON','RECHECK BATTERY ON']
+ assert any(x['item']=='Battery Power' and x['stage']=='Battery Enable' and x['result']=='FAIL' for x in r['rows'])
+ assert any(x['item']=='Battery safety' for x in r['rows'])
+ assert not any(x['stage']=='Door Switch' for x in r['rows'])
+
+def test_cancel_at_battery_recheck():
+ f=BatteryNotReady()
+ def action(p):
+  if p['button']=='RECHECK BATTERY ON':raise Abort('Operator stopped')
+ r,_,_=run(f,prompt=action)
+ assert f.post==0 and r['overall']=='ERROR'
+ assert any(x['item']=='Battery safety' for x in r['rows'])
+ assert not any(x['stage']=='AC to RMDU' for x in r['rows'])
+
+def test_live_poll_feedback_and_manual_actions():
+ f=Fake();events=[];prompts=[]
+ def notify(k,v):f.notify(k,v);events.append((k,v))
+ r=Engine(f,dict(META),DEFAULTS,lambda _:NET,prompts.append,notify,lambda _:None).run()
+ assert r['overall']=='PASS'
+ assert [x['button'] for x in prompts]==['CHECK BATTERY ON','CHECK DOOR OPEN','CHECK DOOR CLOSED','SHUTDOWN BATTERY','CHECK RMDU SWITCHING']
+ assert any(k=='poll' and 'Battery Power: YES' in v for k,v in events)
+ assert any(k=='poll' and 'LID: closed' in v for k,v in events)
+ assert any(k=='poll' and 'RMDU Efuse R(1): YES' in v for k,v in events)
+ assert any(k=='stage' and 'waiting 10 s' in v for k,v in events)
