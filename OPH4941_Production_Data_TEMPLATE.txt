@@ -1,11 +1,7 @@
-# Example only. Replace all values with approved production data.
+# Replace example values with approved production data.
 [GENERAL]
 MODEL=OPH-4941
-CUSTOMER=EXAMPLE
 CUSTOMER_PO=EXAMPLE-PO
-PRODUCTION_MO=EXAMPLE-MO
-BOM_PN=EXAMPLE-BOM
 [DEVICE]
 DUT_IP=192.168.1.1
 APPROVED_FW=REPLACE_WITH_APPROVED_FW
-APPROVED_MCU_FW=REPLACE_WITH_APPROVED_MCU_FW

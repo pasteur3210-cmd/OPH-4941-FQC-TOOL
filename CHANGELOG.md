@@ -1,3 +1,9 @@
+## V1.0.3
+- Shutdown form POST uses browser same-origin context; captures sanitized POST/redirect diagnostics and reloads only the expected Battery page.
+- Verify both pages after default 10 seconds; up to 10 additional read-only retries, no second POST, unchanged strict OFF criteria.
+- Production Data: Operator, Approved FW, Username, Password; admin/admin defaults. PO only on FQC Test. MCU FW record-only; old TXT accepted, legacy master columns retained.
+- Physical DUT retest required to confirm suspected request-context fix.
+
 # V1.0.1 — 2026-12-14
 - Fix missing homepage challenge/session establishment before status read.
 - Add sanitized HTTP diagnostics and real local HTTP regression server; no automatic POST retry.

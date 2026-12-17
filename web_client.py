@@ -57,8 +57,25 @@ class WebClient:
   if not form:raise DataError('Shutdown form missing')
   token=form.find('input',attrs={'name':'csrftoken'}); submit=form.find('input',attrs={'name':'submit-url'}); btn=form.find('input',attrs={'name':'batteryShutdown'})
   if not token or not token.get('value') or not submit or submit.get('value')!='/rrph_battery.htm' or not btn or btn.get('value')!='Shutdown':raise DataError('Shutdown form mismatch')
-  r=self.session.post(self.base+'/boafrm/formOPH494xBattery',data={'submit-url':'/rrph_battery.htm','batteryShutdown':'Shutdown','csrftoken':token['value']},timeout=(4,8),allow_redirects=False)
+  # Reproduce a same-origin browser form submission. Requests does not add
+  # Origin or Referer automatically; DUT firmware may enforce CSRF context.
+  headers={'Origin':self.base,'Referer':self.base+'/rrph_battery.htm',
+           'Content-Type':'application/x-www-form-urlencoded','Cache-Control':'no-cache',
+           'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'}
+  event={'method':'POST','path':'/boafrm/formOPH494xBattery','origin_present':True,
+         'referer_present':True,'session_cookie':any(c.name=='sessionid' for c in self.session.cookies),
+         'csrf_present':True,'http':'no response','redirect':'none'}
+  self.login_trace.append(event)
+  r=self.session.post(self.base+'/boafrm/formOPH494xBattery',data={'submit-url':'/rrph_battery.htm','batteryShutdown':'Shutdown','csrftoken':token['value']},headers=headers,timeout=(4,8),allow_redirects=False)
+  event['http']=r.status_code
   if r.status_code not in (200,302,303):raise DataError('Shutdown HTTP '+str(r.status_code))
+  if r.status_code in (302,303):
+   # Only the captured same-DUT Battery page is allowed; a redirect is not proof of OFF.
+   u=urlsplit(r.headers.get('Location',''))
+   if u.query or u.fragment or u.path!='/rrph_battery.htm' or (u.netloc and (u.scheme!='http' or u.netloc!=urlsplit(self.base).netloc)) or (u.scheme and not u.netloc):
+    event['redirect']='unexpected';raise DataError('Unexpected shutdown redirect; keep external power connected')
+   event['redirect']='Battery page'
+   self.get('/rrph_battery.htm')
   return r.status_code
  def close(self):self.session.close()
 

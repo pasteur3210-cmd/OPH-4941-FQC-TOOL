@@ -10,7 +10,7 @@ F=Path(__file__).parent/'fixtures'
 def raw(n):return (F/(n+'.txt')).read_text(encoding='utf-8')
 def mp(n):return parse_mps(raw(n))
 def bt(n):return parse_battery(raw(n))
-SN='OPH494100000001';MAC='3872C0112233'; META=dict(ip='192.168.1.1',sn=SN,mac=MAC,operator='QA',po='PO',mo='MO',bom='BOM',FW='OPH-4941_R0.0.16p6',**{'MCU FW':'2.17'})
+SN='OPH494100000001';MAC='3872C0112233'; META=dict(ip='192.168.1.1',sn=SN,mac=MAC,operator='QA',po='PO',FW='OPH-4941_R0.0.16p6')
 NET=dict(Name='乙太網路 5',InterfaceIndex=12,IPAddress='192.168.1.34',NextHop='0.0.0.0',MediaType='802.3',Status='Up',SpeedBps=100000000)
 @pytest.mark.parametrize('name,expected',[('no_solar',['YES','YES','NO','NO']),('initial',['YES','YES','YES','NO']),('enabled',['YES']*4),('shutdown',['YES','YES','YES','NO']),('rmdu',['NO','YES','YES','NO'])])
 def test_mps(name,expected):
@@ -118,7 +118,7 @@ def test_record_failure(tmp_path,monkeypatch):
 
 def test_post_guard(monkeypatch):
  c=WebClient('192.168.1.1','test','secret');calls=[];monkeypatch.setattr(c,'system',lambda:dict(parse_system(raw('system')),**{'Serial Number':SN}));monkeypatch.setattr(c,'mps',lambda:mp('enabled'));monkeypatch.setattr(c,'get',lambda _:raw('battery_page'))
- class R:status_code=302
+ class R:status_code=302;headers={'Location':'/rrph_battery.htm'}
  def post(url,**kw):calls.append((url,kw));return R()
  monkeypatch.setattr(c.session,'post',post);assert c.shutdown(SN,MAC)==302;assert len(calls)==1;assert calls[0][1]['data']['csrftoken']=='FIXTURE_TOKEN';assert not calls[0][1]['allow_redirects']
  with pytest.raises(DataError):c.shutdown('wrong',MAC)

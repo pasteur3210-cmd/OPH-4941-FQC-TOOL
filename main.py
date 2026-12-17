@@ -12,7 +12,17 @@ ROOT=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve()
 APP='OPH-4941 FQC Test Tool V'+VERSION
 STAGES=[('Ethernet','Checking the Ethernet link speed (100 Mbps).'),('System','Logging in and reading DUT identity / approved firmware.'),('LTE / SIM','Reading LTE and SIM information.'),('Initial Power','Checking AC, RMDU, Solar and Battery OFF.'),('PSE Output','Checking all four connected PSE loads and eFuse states.'),('Battery Enable','Preparing the Battery Switch test.'),('Door Switch','Preparing the Door Switch test.'),('Battery Inspection','Checking battery shipment specifications.'),('Battery Shutdown','Preparing safe battery shutdown.'),('AC to RMDU','Preparing AC to RMDU switching test.'),('Final Shipping','Verifying the final Battery OFF state and DUT identity.')]
 MAIN_KEYS=('po','sn','mac','ip')
-FIELDS=[('Operator','operator',''),('Customer','customer',''),('PO','po',''),('MO','mo',''),('BOM P/N','bom',''),('DUT IP','ip','192.168.1.1'),('Approved FW','FW',''),('Approved MCU FW','MCU FW',''),('Username','user','admin'),('Password','password',''),('Scan SN (15 chars)','sn',''),('Scan MAC','mac','')]
+FIELDS=[('Operator','operator',''),('PO','po',''),('DUT IP','ip','192.168.1.1'),('Approved FW','FW',''),('Username','user','admin'),('Password','password','admin'),('Scan SN (15 chars)','sn',''),('Scan MAC','mac','')]
+PRODUCTION_KEYS=('operator','FW','user','password')
+
+def read_production_txt(path):
+ c=configparser.ConfigParser(interpolation=None);c.read(path,encoding='utf-8-sig');g=c['GENERAL'];d=c['DEVICE']
+ if g['MODEL']!='OPH-4941':raise ValueError()
+ data={'po':g['CUSTOMER_PO'].strip(),'ip':d['DUT_IP'].strip(),'FW':d['APPROVED_FW'].strip()}
+ if not all(data.values()):raise ValueError()
+ ipaddress.IPv4Address(data['ip'])
+ return data
+
 class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry('1060x720');root.minsize(800,590)
@@ -32,9 +42,9 @@ class App:
   for i,key in enumerate(MAIN_KEYS):self.field_entries[key]=field(top,key,0,i)
   self.field_entries['sn'].bind('<Return>',lambda _:self.field_entries['mac'].focus_set());self.field_entries['mac'].bind('<Return>',lambda _:self.start())
   ttk.Label(self.prod,text='Production Data / Test Setup',font=('Arial',16,'bold')).pack(anchor='w',pady=(0,8))
-  ttk.Label(self.prod,text='Enter the approved lot and DUT login information before starting FQC. PO is shared with the FQC Test page.',wraplength=680,justify='left').pack(anchor='w',pady=(0,6))
-  lot=ttk.LabelFrame(self.prod,text='Lot / Approved Versions / Login',padding=8);lot.pack(fill='x')
-  for i,key in enumerate(('operator','customer','po','mo','bom','FW','MCU FW','user','password')):field(lot,key,i//3,i%3)
+  ttk.Label(self.prod,text='Enter operator and approved firmware. PO is entered only on the FQC Test page.',wraplength=680,justify='left').pack(anchor='w',pady=(0,6))
+  lot=ttk.LabelFrame(self.prod,text='Operator / Approved FW / Login',padding=8);lot.pack(fill='x')
+  for i,key in enumerate(PRODUCTION_KEYS):field(lot,key,i//2,i%2)
   self.direct=tk.BooleanVar();self.sample=tk.BooleanVar(value=False)
   setup=ttk.LabelFrame(self.prod,text='Required Fixture Confirmation',padding=8);setup.pack(fill='x',pady=8)
   ttk.Label(setup,text='Direct PC-to-DUT Ethernet. AC, RMDU and Solar connected. Four approved loads. Battery initially OFF.',wraplength=680,justify='left').pack(anchor='w')
@@ -97,11 +107,7 @@ class App:
   p=filedialog.askopenfilename(filetypes=[('Production text','*.txt')]);
   if not p:return
   try:
-   c=configparser.ConfigParser(interpolation=None);c.read(p,encoding='utf-8-sig');g=c['GENERAL'];d=c['DEVICE'];
-   if g['MODEL']!='OPH-4941':raise ValueError()
-   data={'customer':g['CUSTOMER'],'po':g['CUSTOMER_PO'],'mo':g['PRODUCTION_MO'],'bom':g['BOM_PN'],'ip':d['DUT_IP'],'FW':d['APPROVED_FW'],'MCU FW':d['APPROVED_MCU_FW']}
-   if not all(x.strip() for x in data.values()):raise ValueError()
-   ipaddress.IPv4Address(data['ip'])
+   data=read_production_txt(p)
    for k,v in data.items():self.vars[k].set(v)
   except Exception:messagebox.showerror(APP,'Invalid OPH-4941 production TXT.')
  def start(self):
@@ -110,7 +116,8 @@ class App:
    if self.settings_error:raise DataError(self.settings_error)
    if not self.direct.get():self.nb.select(self.prod);raise DataError('Complete Production Data and confirm the approved fixture first.')
    values={k:v.get().strip() for k,v in self.vars.items()};password=self.vars['password'].get();user=values.pop('user');values.pop('password')
-   if not all(values[k] for k in ('operator','po','mo','bom','FW','MCU FW')) or not password or not user:self.nb.select(self.prod);raise DataError('Complete required Production Data, approved versions and login fields.')
+   if not all(values[k] for k in ('operator','FW')) or not password or not user:self.nb.select(self.prod);raise DataError('Complete Operator, Approved FW and login fields.')
+   if not values['po']:self.nb.select(self.test);self.field_entries['po'].focus_set();raise DataError('Enter PO on the FQC Test page.')
    if not values['sn'] or not values['mac']:raise DataError('Scan or enter both SN and MAC on the FQC Test page.')
    values['engineering_sample']=self.sample.get()
    if not valid_sn(values['sn']) and not (values['engineering_sample'] and re.fullmatch(r'[A-Za-z0-9]{1,32}',values['sn'])):raise DataError('SN must be 15 ASCII alphanumeric characters including letters and digits.')

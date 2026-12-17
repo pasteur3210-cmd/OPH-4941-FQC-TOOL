@@ -11,12 +11,12 @@ from core import DEFAULTS
 def run_gui():
  with tempfile.TemporaryDirectory() as td:
   main.ROOT=Path(td);root=tk.Tk();app=App(root);root.update();root.geometry('800x590');root.update();assert app.start_btn.winfo_ismapped();assert app.stop_btn.winfo_ismapped();assert app.start_btn.winfo_rooty()+app.start_btn.winfo_height()<=root.winfo_rooty()+root.winfo_height();root.geometry('1060x720');root.update()
-  assert app.nb.tab(1,'text')=='Production Data';assert app.nb.tab(2,'text')=='Settings';assert app.nb.tab(3,'text')=='Test Records';assert set(app.field_entries)=={'po','sn','mac','ip'};assert app.action_panel.winfo_ismapped();app.cfgvars['soc_min'].set('40');app.restore();assert float(app.cfgvars['soc_min'].get())==45
+  assert set(app.vars)=={'po','sn','mac','ip','operator','FW','user','password'};assert app.vars['user'].get()==app.vars['password'].get()=='admin';assert main.PRODUCTION_KEYS==('operator','FW','user','password');assert len(app.entries)==8;assert app.nb.tab(1,'text')=='Production Data';assert app.nb.tab(2,'text')=='Settings';assert app.nb.tab(3,'text')=='Test Records';assert set(app.field_entries)=={'po','sn','mac','ip'};assert app.action_panel.winfo_ismapped();app.cfgvars['soc_min'].set('40');app.restore();assert float(app.cfgvars['soc_min'].get())==45
   with patch('main.messagebox.showinfo'):
    app.save_settings();assert app.settings_path.exists()
   for k,v in META.items():
    if k in app.vars:app.vars[k].set(v)
-  app.vars['password'].set('test-only');app.direct.set(True)
+  app.direct.set(True)
   f=Fake();f.close=lambda:None
   # Delegate stage notification to fake DUT and the real Tk event queue.
   Real=main.Engine

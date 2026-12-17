@@ -49,7 +49,7 @@ class Engine:
    self.step('System');d=self.capture('System',self.c.system());self.row('Web Login','Valid MPS status','HTTP 200','PASS');sn=d['Serial Number']; mm=mac(d['MAC Address']);self.summary.update({'FW':d['Firmware Version'],'MCU FW':d['MCU FW Version'],'Web SN':sn,'Web MAC':mm})
    self.row('SN format','15 ASCII letters/digits, both types',sn,'PASS' if valid_sn(sn) else 'FAIL');a=self.eq('SN match',sn,self.meta['sn']);b=self.eq('MAC match',mm,mac(self.meta['mac']))
    if a!='PASS' or b!='PASS':raise DataError('DUT identity mismatch; controls blocked')
-   for k,field in [('FW','Firmware Version'),('MCU FW','MCU FW Version')]:self.eq(k,d[field],self.meta[k])
+   self.eq('FW',d['Firmware Version'],self.meta['FW']);self.row('MCU FW','Record only',d['MCU FW Version'],'RECORD')
    self.c.check_maps()
    self.step('LTE / SIM');lte,sim=lte_states(d);self.summary.update({'LTE Module':lte,'SIM Card':sim,'IMEI':d.get('LTE Module (IMEI)',''),'ICCID':d.get('SIM ICCID','')});self.row('LTE Module','Record only',lte,'RECORD');self.row('SIM Card','Record only',sim,'RECORD')
    self.step('Initial Power');m=self.capture('Initial MPS',self.c.mps());self.checks(m,[0,1,2,3],['YES','YES','YES','NO']);self.checks(m,[4,5,6],['YES','NO','NO'])
@@ -70,7 +70,19 @@ class Engine:
    self.prompt_user('Press and HOLD the Door Switch by hand. Click CHECK DOOR CLOSED. Keep holding until the next instruction appears.','CHECK DOOR CLOSED');b=self.capture('Door CLOSED',self.poll(self.c.battery,lambda d:d['LID'].lower()=='closed',('LID',),'closed'));self.eq('Door closed',b['LID'].lower(),'closed')
    self.step('Battery Inspection');b=self.capture('Battery ON',self.c.battery());self.summary.update({'Battery SN':b['BMSID'],'Battery SOC':b['SOC'],'Battery SOH':b['SOH']});self.battery_rules(b)
    if not b['BMSID']:self.row('BMSID data availability','Readable identifier','Empty','ERROR')
-   self.step('Battery Shutdown');self.prompt_user('Release the Door Switch. Keep AC, RMDU and Solar connected. Click SHUTDOWN BATTERY to let the tool disable the battery.','SHUTDOWN BATTERY');self.row('Shutdown request','200/302/303',self.c.shutdown(sn,mm),'RECORD');self.notify('stage',f'Battery Shutdown — waiting {self.s["shutdown_wait"]} s');self.wait(self.s['shutdown_wait']);self.check_stop();m=self.capture('Shutdown MPS',self.c.mps());b=self.capture('Shutdown Battery',self.c.battery());before=len(self.rows);self.off_check(m,b);self.enabled=False if all(r['result']=='PASS' for r in self.rows[before:]) else True
+   self.step('Battery Shutdown')
+   self.prompt_user('Release the Door Switch. Keep AC, RMDU and Solar connected. Click SHUTDOWN BATTERY to let the tool disable the battery.','SHUTDOWN BATTERY')
+   self.row('Shutdown request','HTTP response only; OFF requires readback',self.c.shutdown(sn,mm),'RECORD')
+   self.notify('stage',f'Battery Shutdown — waiting {self.s["shutdown_wait"]} s')
+   self.wait(self.s['shutdown_wait']);self.check_stop()
+   # One POST only. Allow ten additional one-second READ-only retries for telemetry lag.
+   for attempt in range(11):
+    self.check_stop();m=self.capture('Shutdown MPS',self.c.mps());b=self.capture('Shutdown Battery',self.c.battery());self.check_stop()
+    off=m['Battery Power']=='NO' and all(m[k]=='YES' for k in MPS[:3]) and all(number(b[k],unit)==0 for k,unit in [('SOC','%'),('SOH','%'),('Pack Voltage','mV'),('Pack Current','mA')])
+    self.notify('poll',f"Battery OFF verification {attempt+1}/11 | MPS: {m['Battery Power']} / SOC: {b['SOC']} / Voltage: {b['Pack Voltage']}")
+    if off:break
+    if attempt<10:self.wait(1)
+   before=len(self.rows);self.off_check(m,b);self.enabled=not all(r['result']=='PASS' for r in self.rows[before:])
    if self.enabled:raise DataError('Shutdown not verified; do not remove AC')
    self.step('AC to RMDU');self.prompt_user('Battery shutdown verified. Remove AC IN ONLY using the approved fixture. Keep RMDU and Solar connected. Then click CHECK RMDU SWITCHING.','CHECK RMDU SWITCHING');m=self.capture('AC removed',self.poll(self.c.mps,lambda d:d[MPS[0]]=='NO' and d[MPS[5]]=='YES',('Adapter Power','RMDU Efuse R(1)'),'NO / YES'));self.checks(m,[0,1,2,3,4,5,6],['NO','YES','YES','NO','NO','YES','NO'])
    if self.s['check_outage']:self.eq(MPS[20],m[MPS[20]],'YES')
