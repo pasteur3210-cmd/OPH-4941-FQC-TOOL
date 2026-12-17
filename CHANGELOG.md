@@ -1,3 +1,9 @@
+## V1.0.4
+- Allow verified user-confirmed dynamic Adapter/Battery source selection during Battery ON; preserve identity and all four presence guards.
+- Record full shutdown precheck MPS, specific missing presence condition, POST attempted/response, and separate Battery OFF verification.
+- After OFF, require normal adapter priority before removing AC. Preserve one POST, 10 s wait, read-only retries and all other judgments.
+- Real DUT confirmation still required; V1.0.2 HTTP 302 without OFF was not conclusively explained by V1.0.3 field run.
+
 ## V1.0.3
 - Shutdown form POST uses browser same-origin context; captures sanitized POST/redirect diagnostics and reloads only the expected Battery page.
 - Verify both pages after default 10 seconds; up to 10 additional read-only retries, no second POST, unchanged strict OFF criteria.

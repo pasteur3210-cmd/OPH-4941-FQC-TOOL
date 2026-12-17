@@ -72,18 +72,42 @@ class Engine:
    if not b['BMSID']:self.row('BMSID data availability','Readable identifier','Empty','ERROR')
    self.step('Battery Shutdown')
    self.prompt_user('Release the Door Switch. Keep AC, RMDU and Solar connected. Click SHUTDOWN BATTERY to let the tool disable the battery.','SHUTDOWN BATTERY')
-   self.row('Shutdown request','HTTP response only; OFF requires readback',self.c.shutdown(sn,mm),'RECORD')
+   self.notify('stage','Battery Shutdown — checking identity and external power, then sending command')
+   trace_start=len(getattr(self.c,'login_trace',[]))
+   try:
+    response=self.c.shutdown(sn,mm)
+   except Exception:
+    trace=getattr(self.c,'login_trace',[])[trace_start:]
+    pre=next((e for e in trace if e.get('method')=='PRECHECK'),None)
+    post=next((e for e in trace if e.get('method')=='POST'),None)
+    if pre:self.capture('Shutdown Precheck MPS',pre)
+    if post:
+     self.row('Shutdown command','HTTP response; OFF requires readback','POST attempted; HTTP '+str(post['http'])+', redirect '+post['redirect'],'ERROR')
+    else:
+     self.row('Shutdown command','POST after valid precheck','NOT SENT'+(' | '+pre['reason'] if pre and pre['decision']=='blocked' else ''),'ERROR')
+    raise
+   trace=getattr(self.c,'login_trace',[])[trace_start:]
+   pre=next((e for e in trace if e.get('method')=='PRECHECK'),None)
+   if pre:
+    self.capture('Shutdown Precheck MPS',pre)
+    self.row('Shutdown precheck','AC/RMDU/Solar/Battery YES','Allowed | A(1)='+pre['Adapter Efuse A(1)']+' / B(1)='+pre['Battery Efuse B(1)'],'RECORD')
+   self.row('Shutdown request','HTTP response only; OFF requires readback','POST HTTP '+str(response),'RECORD')
    self.notify('stage',f'Battery Shutdown — waiting {self.s["shutdown_wait"]} s')
    self.wait(self.s['shutdown_wait']);self.check_stop()
    # One POST only. Allow ten additional one-second READ-only retries for telemetry lag.
    for attempt in range(11):
     self.check_stop();m=self.capture('Shutdown MPS',self.c.mps());b=self.capture('Shutdown Battery',self.c.battery());self.check_stop()
     off=m['Battery Power']=='NO' and all(m[k]=='YES' for k in MPS[:3]) and all(number(b[k],unit)==0 for k,unit in [('SOC','%'),('SOH','%'),('Pack Voltage','mV'),('Pack Current','mA')])
-    self.notify('poll',f"Battery OFF verification {attempt+1}/11 | MPS: {m['Battery Power']} / SOC: {b['SOC']} / Voltage: {b['Pack Voltage']}")
-    if off:break
+    self.notify('poll',f"Battery OFF verification {attempt+1}/11 | MPS: {m['Battery Power']} / SOC: {b['SOC']} / Voltage: {b['Pack Voltage']} / A(1): {m[MPS[4]]} / B(1): {m[MPS[6]]}")
+    # After OFF, wait for the normal adapter-priority source state too.
+    if off and [m[k] for k in MPS[4:7]]==['YES','NO','NO']:break
     if attempt<10:self.wait(1)
    before=len(self.rows);self.off_check(m,b);self.enabled=not all(r['result']=='PASS' for r in self.rows[before:])
    if self.enabled:raise DataError('Shutdown not verified; do not remove AC')
+   # Separate confirmed Battery OFF from source priority; block AC removal on mismatch.
+   self.row('Battery OFF verification','MPS NO and Battery readings zero','Verified','PASS')
+   before=len(self.rows);self.checks(m,[4,5,6],['YES','NO','NO'])
+   if any(r['result']!='PASS' for r in self.rows[before:]):raise DataError('Battery OFF verified but normal Adapter source not verified; do not remove AC')
    self.step('AC to RMDU');self.prompt_user('Battery shutdown verified. Remove AC IN ONLY using the approved fixture. Keep RMDU and Solar connected. Then click CHECK RMDU SWITCHING.','CHECK RMDU SWITCHING');m=self.capture('AC removed',self.poll(self.c.mps,lambda d:d[MPS[0]]=='NO' and d[MPS[5]]=='YES',('Adapter Power','RMDU Efuse R(1)'),'NO / YES'));self.checks(m,[0,1,2,3,4,5,6],['NO','YES','YES','NO','NO','YES','NO'])
    if self.s['check_outage']:self.eq(MPS[20],m[MPS[20]],'YES')
    if self.s['check_rmdu_pse']:self.checks(m,range(10,14),['YES','YES','NO','NO'])

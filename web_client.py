@@ -47,11 +47,22 @@ class WebClient:
  def mps(self):return parse_mps(self.get('/rrph_select_status.htm'))
  def battery(self):return parse_battery(self.get('/rrph_battery_status.htm'))
  def shutdown(self,sn,expected_mac):
-  # Re-read identity and external power immediately before the only write.
+  # Identity and external source presence are hard gates. The selected
+  # source can legitimately switch between adapter and battery while ON.
+  # Field confirmation 2026-12-17: manual Shutdown can execute in either state.
+  pre={'method':'PRECHECK','path':'/rrph_select_status.htm','decision':'blocked','reason':'Identity or MPS read not completed'}
+  self.login_trace.append(pre)
   d=self.system()
-  if d['Serial Number']!=sn or mac(d['MAC Address'])!=mac(expected_mac):raise DataError('DUT identity changed; shutdown blocked')
+  if d['Serial Number']!=sn or mac(d['MAC Address'])!=mac(expected_mac):
+   pre['reason']='DUT identity changed';raise DataError('DUT identity changed; shutdown blocked')
+  pre['identity']='matched'
   m=self.mps()
-  if any(m[k]!='YES' for k in MPS[:3]) or m[MPS[4]]!='YES' or m[MPS[3]]!='YES':raise DataError('Unsafe shutdown precondition')
+  pre.update(m)
+  bad=[k for k in MPS[:4] if m[k]!='YES']
+  if bad:
+   pre['reason']='Required YES: '+', '.join(k+'='+m[k] for k in bad)
+   raise DataError('Shutdown NOT SENT: '+pre['reason'])
+  pre['decision']='allowed';pre['reason']='External power and battery present; source selection recorded only'
   html=self.get('/rrph_battery.htm');verify_mapping(html,BAT_IDS)
   form=BeautifulSoup(html,'html.parser').find('form',attrs={'action':'/boafrm/formOPH494xBattery'})
   if not form:raise DataError('Shutdown form missing')

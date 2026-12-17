@@ -38,6 +38,16 @@ def dut():
     body=raw(name)
     if s.stage==0:
      a=body.splitlines();a[16:20]=['34','36','34','34'];body='\n'.join(a)
+    if s.stage==1:
+     s.enabled_reads+=1
+     a=body.splitlines()
+     # Field observation: all four power status YES, A(1) NO / B(1) YES.
+     if s.source=='battery' or (s.source=='switching' and s.enabled_reads%2==0):
+      a[4]='NO';a[6]='YES';a[14]='2168';a[15]='46294';a[16:20]=['33','34','32','34']
+     if s.enabled_reads>=2 and s.missing_presence is not None:a[s.missing_presence]='NO'
+     body='\n'.join(a)
+    if s.stage==2 and s.bad_off_source:
+     a=body.splitlines();a[4]='NO';a[5]='YES';body='\n'.join(a)
     self.send(200,body);return
    if self.path=='/rrph_battery_status.htm':
     if s.stage>=2:body=raw('battery_off')
@@ -57,7 +67,7 @@ def dut():
     s.accepted=True
     if s.mode=='success':s.stage=2
    self.send(302,location=s.redirect)
- s=ThreadingHTTPServer(('127.0.0.1',0),Handler);s.gets=[];s.posts=0;s.stage=0;s.mode='success';s.redirect='/rrph_battery.htm';s.context_ok=False;s.accepted=False;s.door_closed=False;s.delay_reads=0
+ s=ThreadingHTTPServer(('127.0.0.1',0),Handler);s.gets=[];s.posts=0;s.stage=0;s.mode='success';s.redirect='/rrph_battery.htm';s.context_ok=False;s.accepted=False;s.door_closed=False;s.delay_reads=0;s.source='adapter';s.enabled_reads=0;s.missing_presence=None;s.bad_off_source=False
  t=Thread(target=s.serve_forever,daemon=True);t.start()
  yield s
  s.shutdown();s.server_close();t.join()
@@ -102,3 +112,44 @@ def test_shutdown_redirect_rejected(dut,loc):
  assert dut.posts==1 and r['overall']=='ERROR' and 'CHECK RMDU SWITCHING' not in prompts
  assert any('Unexpected shutdown redirect' in x['actual'] for x in r['rows'])
  assert not any(x['data'].get('redirect')==loc for x in r['snapshots'])
+
+@pytest.mark.parametrize('source',['battery','switching'])
+def test_field_source_switch_does_not_block_post(dut,source,tmp_path):
+ dut.source=source
+ r,waits,prompts=run_http(dut)
+ assert dut.posts==1 and dut.context_ok and r['overall']=='PASS'
+ pre=next(s['data'] for s in r['snapshots'] if s['name']=='Shutdown Precheck MPS')
+ assert pre['Adapter Efuse A(1)']=='NO' and pre['Battery Efuse B(1)']=='YES'
+ assert pre['decision']=='allowed' and len([k for k in pre if k.endswith('Power')])==4
+ assert waits==[10] and 'CHECK RMDU SWITCHING' in prompts
+ assert any(x['item']=='Shutdown request' and x['actual']=='POST HTTP 302' for x in r['rows'])
+ assert any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
+ from records import persist
+ p=persist(tmp_path,r)
+ assert 'Shutdown Precheck MPS' in (p/'debug.log').read_text()
+
+@pytest.mark.parametrize('index,key',[(0,'Adapter Power'),(1,'RMDU Power'),(2,'Solar Panel Power'),(3,'Battery Power')])
+def test_late_missing_presence_blocks_post(dut,index,key):
+ dut.source='battery';dut.missing_presence=index
+ r,waits,prompts=run_http(dut)
+ assert r['overall']=='ERROR' and dut.posts==0 and 10 not in waits
+ assert 'CHECK RMDU SWITCHING' not in prompts
+ pre=next(s['data'] for s in r['snapshots'] if s['name']=='Shutdown Precheck MPS')
+ assert pre[key]=='NO' and pre['decision']=='blocked'
+ assert any(x['item']=='Shutdown command' and 'NOT SENT' in x['actual'] and key in x['actual'] for x in r['rows'])
+
+def test_battery_off_but_adapter_priority_missing(dut):
+ dut.source='battery';dut.bad_off_source=True
+ r,waits,prompts=run_http(dut)
+ assert r['overall']=='ERROR' and dut.posts==1 and len(waits)==11
+ assert 'CHECK RMDU SWITCHING' not in prompts
+ assert any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
+ assert any('normal Adapter source not verified' in x['actual'] for x in r['rows'])
+ assert not any(x['item']=='Battery safety' for x in r['rows'])
+
+def test_battery_active_ignored_shutdown_still_error(dut):
+ dut.source='battery';dut.mode='ignored'
+ r,waits,prompts=run_http(dut)
+ assert dut.posts==1 and dut.context_ok and r['overall']=='ERROR'
+ assert 'CHECK RMDU SWITCHING' not in prompts and len(waits)==11
+ assert not any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
