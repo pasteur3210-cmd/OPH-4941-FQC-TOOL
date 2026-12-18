@@ -49,27 +49,35 @@ class Engine:
    return None
   self.check_stop();return d
  def battery_inspection(self):
-  # Wait only when BMSID has not arrived; do not use stale data from earlier runs.
+  # Inspect numeric telemetry now; BMSID is judged separately after AC removal.
+  b=self.read('Battery ON',self.c.battery)
+  if b is None:
+   for k in ('SOC','SOH','Pack Voltage','Minimum Cell Voltage','Maximum Cell Voltage'):
+    self.row(k,'Valid Battery ON telemetry','Battery data unavailable','SKIP')
+   return
+  self.summary.update({'Battery SOC':b['SOC'],'Battery SOH':b['SOH']})
+  self.battery_rules(b)
+ def bmsid_inspection(self):
+  self.notify('stage','AC Removal — reading BMSID before Battery Shutdown')
+  pre=self.read('BMSID MPS precheck',self.c.mps)
+  if pre is None or pre['Battery Power']!='YES':
+   self.row('BMSID data availability','Readable identifier','Battery ON not verified','SKIP')
+   return
   b=None
   for attempt in range(16):
    self.check_stop()
    try:
-    b=self.capture('Battery data sample',self.c.battery())
+    b=self.capture('Late BMSID data sample',self.c.battery())
     state='Available' if b['BMSID'].strip() else 'Waiting'
    except (DataError,RequestException) as e:
     b=None;state='Read unavailable: '+(str(e) if isinstance(e,DataError) else type(e).__name__)
-    self.capture('Battery data read attempt',{'attempt':attempt+1,'status':state})
+    self.capture('BMSID read attempt',{'attempt':attempt+1,'status':state})
    self.check_stop();self.notify('poll',f'BMSID: {state} | {attempt*2}/30 s')
    if b is not None and b['BMSID'].strip():break
    if attempt<15:self.wait(2)
-  if b is None:
-   self.row('BMSID data availability','Readable identifier','No readable data after 30 s','FAIL')
-   for k in ('SOC','SOH','Pack Voltage','Minimum Cell Voltage','Maximum Cell Voltage'):
-    self.row(k,'Valid Battery ON telemetry','Battery data unavailable','SKIP')
-   return
-  self.capture('Battery ON',b);self.summary.update({'Battery SN':b['BMSID'],'Battery SOC':b['SOC'],'Battery SOH':b['SOH']})
-  self.row('BMSID data availability','Readable identifier',b['BMSID'] or 'Empty after 30 s','PASS' if b['BMSID'].strip() else 'FAIL')
-  self.battery_rules(b)
+  identifier=b['BMSID'].strip() if b is not None else ''
+  self.summary['Battery SN']=identifier
+  self.row('BMSID data availability','Readable identifier',identifier or ('Empty after 30 s' if b is not None else 'No readable data after 30 s'),'PASS' if identifier else 'FAIL')
  def removal_phase(self,stage,field,button,instruction):
   self.step(stage)
   pre=self.read(stage+' precheck',self.c.mps)
@@ -182,7 +190,8 @@ class Engine:
     if b is not None:self.eq('Door closed',b['LID'].lower(),'closed')
     self.step('Battery Inspection');self.battery_inspection()
     self.removal_phase('Solar Removal','Solar Panel Power','CHECK SOLAR REMOVAL','Release the Door Switch. Remove Solar VDC input ONLY using the approved fixture. Keep AC, RMDU and Battery connected. Click CHECK SOLAR REMOVAL.')
-    self.removal_phase('AC Removal','Adapter Power','CHECK AC REMOVAL','Remove AC input ONLY using the approved fixture. Keep RMDU and Battery connected. Click CHECK AC REMOVAL. Battery Shutdown will follow automatically.')
+    self.removal_phase('AC Removal','Adapter Power','CHECK AC REMOVAL','Remove AC input ONLY using the approved fixture. Keep RMDU and Battery connected. Click CHECK AC REMOVAL. BMSID will be checked before automatic Battery Shutdown.')
+    self.bmsid_inspection()
     self.shutdown_phase(sn,mm)
    else:
     for st in ('Door Switch','Battery Inspection','Solar Removal','AC Removal','Battery Shutdown'):self.skip(st,'Battery ON not verified; dependent test not executed')

@@ -8,7 +8,7 @@ class BMS(Fake):
  def __init__(self,delay,errors=False):super().__init__();self.delay=delay;self.errors=errors;self.inspection=False;self.reads=0
  def notify(self,k,v):
   super().notify(k,v)
-  if k=='stage' and v=='Battery Inspection':self.inspection=True
+  if k=='stage' and v=='AC Removal':self.inspection=True
  def battery(self):
   assert not self.post
   d=super().battery()
@@ -21,13 +21,14 @@ class BMS(Fake):
 @pytest.mark.parametrize('errors',[False,True])
 def test_late_bmsid(errors):
  f=BMS(10,errors);r,_,w=run(f)
+ assert next(x['stage'] for x in r['rows'] if x['item']=='BMSID data availability')=='AC Removal'
  assert r['overall']=='PASS' and f.reads==11 and w==[2]*10+[10] and f.post==1
 @pytest.mark.parametrize('errors',[False,True])
 def test_bms_timeout_continues(errors):
  f=BMS(99,errors);r,_,w=run(f)
  assert r['overall']=='FAIL' and f.reads==16 and w==[2]*15+[10] and f.post==1
  assert any(x['stage']=='AC Removal' and x['result']=='PASS' for x in r['rows'])
- assert next(x['result'] for x in r['rows'] if x['item']=='SOC')==('SKIP' if errors else 'PASS')
+ assert next(x['result'] for x in r['rows'] if x['item']=='SOC')=='PASS'
 def test_multiple_fail_still_completes(tmp_path):
  f=Fake(actual=True,change={'battery_on':{'LID':'OPENED'}})
  r,_,_=run(f)
@@ -64,7 +65,7 @@ def test_12_stage_flow_and_single_target_judgments():
  assert list(dict.fromkeys(x['stage'] for x in r['rows']))==STAGE_NAMES
  assert STAGE_NAMES[-4:]==['Solar Removal','AC Removal','Battery Shutdown','Final Identity']
  assert [x['item'] for x in r['rows'] if x['stage']=='Solar Removal']==['Solar Panel Power']
- assert [x['item'] for x in r['rows'] if x['stage']=='AC Removal']==['Adapter Power']
+ assert [x['item'] for x in r['rows'] if x['stage']=='AC Removal']==['Adapter Power','BMSID data availability']
  assert [x['item'] for x in r['rows'] if x['stage']=='Final Identity']==['Final SN','Final MAC']
  assert prompts[-2:]==['CHECK SOLAR REMOVAL','CHECK AC REMOVAL']
  assert 'SHUTDOWN BATTERY' not in prompts and f.post==1
@@ -92,3 +93,16 @@ def test_master_mixed_versions(tmp_path):
  assert rows['1.0.5']['AC to RMDU']=='PASS' and rows['1.0.5']['Solar Removal'] is None
  assert rows[r['version']]['Solar Removal']=='PASS' and rows[r['version']]['AC Removal']=='PASS' and rows[r['version']]['Final Identity']=='PASS'
  assert rows[r['version']]['AC to RMDU'] is None
+
+
+def test_bmsid_blank_early_valid_after_ac_removal(tmp_path):
+ class EarlyBlank(Fake):
+  def battery(self):
+   b=super().battery()
+   if self.stage<4:b['BMSID']=''
+   return b
+ f=EarlyBlank();r,_,w=run(f)
+ assert r['overall']=='PASS' and w==[10] and f.post==1
+ assert r['summary']['Battery SN']=='SIB4801526E1400'
+ assert not any(x['item']=='BMSID data availability' for x in r['rows'] if x['stage']=='Battery Inspection')
+ assert next(x['result'] for x in r['rows'] if x['item']=='BMSID data availability')=='PASS'

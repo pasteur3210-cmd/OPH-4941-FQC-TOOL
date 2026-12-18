@@ -8,7 +8,7 @@ from test_regression import Fake,META,NET
 from unittest.mock import patch
 from core import DEFAULTS
 
-def run_gui(expected="PASS",sample=False,stop=False,shot=None):
+def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False):
  with tempfile.TemporaryDirectory() as td:
   main.ROOT=Path(td);root=tk.Tk();app=App(root);root.update();root.geometry('800x590');root.update();assert app.start_btn.winfo_ismapped();assert app.stop_btn.winfo_ismapped();assert app.start_btn.winfo_rooty()+app.start_btn.winfo_height()<=root.winfo_rooty()+root.winfo_height();root.geometry('1240x800');root.update()
   assert set(app.vars)=={'po','sn','mac','ip','operator','FW','user','password'};assert app.vars['user'].get()==app.vars['password'].get()=='admin';assert main.PRODUCTION_KEYS==('operator','FW','user','password');assert len(app.entries)==8;assert app.nb.tab(1,'text')=='Production Data';assert app.nb.tab(2,'text')=='Settings';assert app.nb.tab(3,'text')=='Test Records';assert set(app.field_entries)=={'po','sn','mac','ip'};assert app.action_panel.winfo_ismapped();app.cfgvars['soc_min'].set('40');app.restore();assert float(app.cfgvars['soc_min'].get())==45
@@ -17,6 +17,7 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None):
   for k,v in META.items():
    if k in app.vars:app.vars[k].set(v)
   app.direct.set(True);app.sample.set(sample)
+  if reminder:app.settings['operator_wait']=1
   f=Fake(change={"battery_on":{"SOC":"99%"}} if expected=="FAIL" else None);f.close=lambda:None
   # Delegate stage notification to fake DUT and the real Tk event queue.
   Real=main.Engine
@@ -25,13 +26,21 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None):
    return Real(c,m,s,n,p,both,lambda _:None,stopped)
   with patch('main.WebClient',return_value=f),patch('main.ethernet',return_value=NET),patch('main.Engine',side_effect=new_engine):
    app.start();assert app.running;assert str(app.cfgwidgets[0]['state'])=='disabled';deadline=time.monotonic()+12
-   seen=[]
+   seen=[];reminded=False
    while app.running and time.monotonic()<deadline:
     root.update()
     if app.prompt_pending:
+     if reminder and app.cont.cget('text')=='CHECK SOLAR REMOVAL' and not reminded:
+      if not app.status.get().startswith('Still waiting'):
+       time.sleep(.03);continue
+      assert app.running and str(app.cont['state'])=='normal'
+      reminded=True
+      if stop:app.stop();continue
      assert app.nb.select()==str(app.test);assert app.action_title.get()=='OPERATOR ACTION REQUIRED';assert app.instruction.winfo_ismapped();assert app.cont.winfo_ismapped();assert app.action_text.get();assert str(app.cont['state'])=='normal';seen.append(app.cont.cget('text'))
      if shot and seen[-1]=='CHECK AC REMOVAL' and expected=='FAIL':
       import subprocess
+      subprocess.run(['import','-window',str(root.winfo_id()),str(Path(shot).with_name('AC_Removal.png'))],check=True)
+      assert app.action_panel.winfo_width()>=380
       root.geometry('800x590');root.update()
       assert app.cont.winfo_height()>10 and app.instruction.winfo_height()>20
       assert app.cont.winfo_rooty()+app.cont.winfo_height()<=app.action_panel.winfo_rooty()+app.action_panel.winfo_height()
@@ -39,9 +48,10 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None):
       assert app.stop_btn.winfo_rooty()+app.stop_btn.winfo_height()<=root.winfo_rooty()+root.winfo_height()
       subprocess.run(['import','-window',str(root.winfo_id()),str(Path(shot).with_name('AC_Removal_Minimum.png'))],check=True)
       root.geometry('1240x800');root.update()
-     if stop:app.stop()
+     if stop and not reminder:app.stop()
      else:app.continue_test()
     time.sleep(.03)
+   if reminder:assert reminded
    root.update();assert not app.running,app.status.get();assert app.result_text.get()==('ERROR' if stop else expected),app.result_text.get()
    report=list((Path(td)/'records').glob('*/result.json'));assert len(report)==1
    import json
@@ -60,10 +70,10 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None):
    assert str(app.cfgwidgets[0]['state'])=='normal'
    app.show_all();root.update();assert len(app.tree.get_children())==len(data['rows'])
    if not stop:
-    app.focus_stage('Battery Inspection');root.update();assert len(app.tree.get_children())==6
+    app.focus_stage('Battery Inspection');root.update();assert len(app.tree.get_children())==5
    if shot:
     import subprocess
     subprocess.run(['import','-window',str(root.winfo_id()),str(shot)],check=True)
   app.close();print(f'GUI smoke {"STOP" if stop else expected+" (engineering)" if sample else expected} scenario PASS: startup, 800x590 controls, Settings save/restore/lock, operator prompts, worker thread, full simulated run, report write, close.')
 if __name__=='__main__':
- run_gui(shot=sys.argv[1] if len(sys.argv)>1 else None);run_gui('FAIL',sample=True,shot=sys.argv[2] if len(sys.argv)>2 else None);run_gui(stop=True)
+ run_gui(shot=sys.argv[1] if len(sys.argv)>1 else None);run_gui('FAIL',sample=True,shot=sys.argv[2] if len(sys.argv)>2 else None);run_gui(stop=True);run_gui('FAIL',reminder=True);run_gui(stop=True,reminder=True)

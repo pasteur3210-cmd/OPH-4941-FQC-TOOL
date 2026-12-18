@@ -47,3 +47,9 @@
 - Compact left/right FQC dashboard inspired by the supplied user-owned production-flow reference; 12 stage rows with status background and selectable Expected/Actual details.
 - Functional result, release HOLD/PASS, official record result, Battery OFF readback and progress displayed independently. Ordinary FAIL still continues; STOP/SKIP do not inflate completed progress.
 - No change to Engine, WebClient, approved thresholds, identity/safety gates, record schema, or operator sequence. Version alignment and dashboard tests updated.
+
+## V1.0.8
+- Check BMSID at item 10 after AC removal, before Battery Shutdown. Item 8 checks numeric data without BMSID waiting.
+- Operator timeout becomes reminder; keep original action and confirmation active until acknowledgment or explicit STOP.
+- Expand Current Action on the right; reset instruction scroll position. Keep canonical report stage names and 12-step sequence.
+- Ordinary FAIL continues; preserve safety guards and official release HOLD.
