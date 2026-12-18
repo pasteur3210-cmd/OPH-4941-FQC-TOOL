@@ -1,7 +1,7 @@
 from pathlib import Path
 from core import VERSION
 p=Path(__file__).resolve().parent
-for f in ['main.py','engine.py','core.py','records.py','web_client.py','gui_diagnostics.py','requirements.txt','OPH4941_FQC.spec','.github/workflows/build-windows.yml','tests/test_regression.py','tests/test_login.py','tests/test_shutdown_http.py','tests/test_continue_flow.py','tests/test_production_data.py','OPH4941_Production_Data_TEMPLATE.txt']:
+for f in ['main.py','engine.py','core.py','records.py','web_client.py','gui_diagnostics.py','requirements.txt','OPH4941_FQC.spec','.github/workflows/build-windows.yml','tests/test_regression.py','tests/test_login.py','tests/test_shutdown_http.py','tests/test_continue_flow.py','tests/test_dashboard.py','tests/test_production_data.py','OPH4941_Production_Data_TEMPLATE.txt']:
  assert (p/f).is_file(),f
 for f in ['OPH4941_FQC.spec','.github/workflows/build-windows.yml','README.md','gui_diagnostics.py']:
  assert VERSION in (p/f).read_text(),f

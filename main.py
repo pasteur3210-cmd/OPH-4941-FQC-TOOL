@@ -23,14 +23,49 @@ def read_production_txt(path):
  ipaddress.IPv4Address(data['ip'])
  return data
 
+def stage_completed(rows):
+ return bool(rows) and not any(r['result'] in ('SKIP','ERROR','INCOMPLETE') for r in rows)
+def flow_state(stage,rows,active,finished):
+ if not rows:return ('RUNNING','Reading / awaiting action') if stage==active else ('SKIP','Not executed') if finished else ('PENDING','')
+ bad=[r for r in rows if r['result'] in ('FAIL','ERROR','INCOMPLETE','SKIP')]
+ if bad:
+  status=next(k for k in ('ERROR','FAIL','INCOMPLETE','SKIP') if any(r['result']==k for r in bad))
+  first=next(r for r in bad if r['result']==status)
+  return status,first['item']+': '+first['actual']
+ if stage==active and not finished:return 'RUNNING',rows[-1]['item']+': '+rows[-1]['actual']
+ d={r['item']:r['actual'] for r in rows}
+ if stage=='PSE Output':
+  actual=' / '.join(d.get(k,'-') for k in MPS[16:20])+' W'
+ elif stage=='Battery Inspection':actual='SOC '+d.get('SOC','-')+' / SOH '+d.get('SOH','-')
+ elif stage=='System':actual='SN / MAC / FW matched'
+ elif stage=='Final Identity':actual='SN / MAC matched'
+ elif stage=='Initial Power':actual='AC / RMDU / Solar ON; Battery OFF'
+ elif stage=='Battery Enable':actual='Battery Power: '+d.get('Battery Power','-')
+ elif stage=='Door Switch':actual=d.get('Door open','-')+' → '+d.get('Door closed','-')
+ elif stage=='LTE / SIM':actual='LTE '+d.get('LTE Module','-')+' / SIM '+d.get('SIM Card','-')
+ else:actual=rows[-1]['item']+': '+rows[-1]['actual']
+ return ('RECORD' if all(r['result']=='RECORD' for r in rows) else 'PASS'),actual
+def display_results(rows,official):
+ functional=overall([r for r in rows if r['item']!='Engineering sample mode']) if rows else 'ERROR'
+ if official=='ERROR':functional='ERROR'
+ release='PASS' if official=='PASS' else 'HOLD (Engineering)' if any(r['item']=='Engineering sample mode' for r in rows) else 'HOLD'
+ return functional,release
+def battery_display(rows):
+ if any(r['item']=='Battery safety' for r in rows):return 'UNVERIFIED'
+ for r in reversed(rows):
+  if r['stage']=='Battery Shutdown' and r['item']=='Battery OFF verification':return 'OFF VERIFIED' if r['result']=='PASS' else 'UNVERIFIED'
+  if r['stage']=='Battery Enable' and r['item']=='Battery Power' and r['actual']=='YES':return 'ON (last read)'
+  if r['stage']=='Initial Power' and r['item']=='Battery Power':return 'OFF (initial)' if r['actual']=='NO' else 'ON (initial)'
+ return 'UNVERIFIED'
+
 class App:
  def __init__(self,root):
-  self.root=root;root.title(APP);root.geometry('1060x720');root.minsize(800,590)
+  self.root=root;root.title(APP);root.geometry('1240x800');root.minsize(800,590)
   self.events=queue.Queue();self.cancel=threading.Event();self.answer=threading.Event();self.running=False;self.prompt_pending=False;self.entries=[];self.settings_path=ROOT/'config/fqc_settings.json';self.settings_error='';self.last_dir=None
   try:self.settings=load_settings(self.settings_path)
   except Exception:self.settings=dict(DEFAULTS);self.settings_error='Settings file invalid. Review and save defaults before testing.'
   self.diag=GuiDiagnostics(ROOT/'records/GUI_Diagnostics');self.diag.start();root.protocol('WM_DELETE_WINDOW',self.close)
-  style=ttk.Style(root);style.configure('TNotebook.Tab',font=('Arial',11,'bold'),padding=(14,7));style.configure('Action.TButton',font=('Arial',11,'bold'),padding=(12,8));style.configure('Treeview',rowheight=24)
+  style=ttk.Style(root);style.configure('Flow.Treeview',rowheight=22,font=('Arial',10));style.configure('Flow.Treeview.Heading',font=('Arial',10,'bold'));style.configure('Detail.Treeview',rowheight=21,font=('Arial',9));style.configure('TNotebook.Tab',font=('Arial',11,'bold'),padding=(14,7));style.configure('Action.TButton',font=('Arial',11,'bold'),padding=(12,8));style.configure('Treeview',rowheight=24)
   self.nb=ttk.Notebook(root);self.nb.pack(fill='both',expand=True,padx=8,pady=8)
   self.test=ttk.Frame(self.nb,padding=10);self.prod=ttk.Frame(self.nb,padding=12);self.cfg=ttk.Frame(self.nb,padding=10);self.rec=ttk.Frame(self.nb,padding=15)
   for frame,label in [(self.test,'FQC Test'),(self.prod,'Production Data'),(self.cfg,'Settings'),(self.rec,'Test Records')]:self.nb.add(frame,text=label)
@@ -56,21 +91,55 @@ class App:
   self.mode_text=tk.StringVar();self.setup_hint=ttk.Label(self.test,textvariable=self.mode_text,foreground='#37516b');self.setup_hint.pack(anchor='w',pady=(5,0))
   def mode_changed(*_):self.mode_text.set(('Fixture confirmed' if self.direct.get() else 'Setup required: open Production Data')+'  |  '+('ENGINEERING SAMPLE - NO RELEASE PASS' if self.sample.get() else 'PRODUCTION MODE'))
   self.direct.trace_add('write',mode_changed);self.sample.trace_add('write',mode_changed);mode_changed()
-  bar=ttk.Frame(self.test);bar.pack(fill='x',side='bottom',pady=(5,0))
-  self.start_btn=ttk.Button(bar,text='START FQC TEST',style='Action.TButton',command=self.start);self.start_btn.pack(side='left');self.stop_btn=ttk.Button(bar,text='STOP',style='Action.TButton',command=self.stop,state='disabled');self.stop_btn.pack(side='left',padx=6);self.open_btn=ttk.Button(bar,text='Open Records',command=self.open_records);self.open_btn.pack(side='right')
-  self.stage_text=tk.StringVar(value='READY | 0 / 12');ttk.Label(self.test,textvariable=self.stage_text,font=('Arial',11,'bold')).pack(anchor='w',pady=(7,2))
-  self.progress=ttk.Progressbar(self.test,maximum=len(STAGES),mode='determinate');self.progress.pack(fill='x')
-  self.action_panel=tk.Frame(self.test,bg='#e6eef8',highlightthickness=1,highlightbackground='#8da6c1');self.action_panel.pack(fill='x',pady=7)
-  self.action_title=tk.StringVar(value='NEXT ACTION');self.action_text=tk.StringVar(value='Complete Production Data. Scan SN and MAC. Confirm Battery OFF and four approved loads, then start.')
-  self.status=tk.StringVar(value=self.settings_error or 'READY FOR TEST');self.action_heading=tk.Label(self.action_panel,textvariable=self.action_title,font=('Arial',13,'bold'),anchor='w',bg='#e6eef8',fg='#193f69');self.action_heading.pack(fill='x',padx=10,pady=(7,0))
-  self.instruction=tk.Label(self.action_panel,textvariable=self.action_text,anchor='w',justify='left',wraplength=900,bg='#e6eef8',fg='#193f69',font=('Arial',12,'bold'));self.instruction.pack(fill='x',padx=10,pady=(3,2));self.instruction.bind('<Configure>',lambda e:self.instruction.configure(wraplength=max(100,e.width-4)))
-  action_row=tk.Frame(self.action_panel,bg='#e6eef8');action_row.pack(fill='x',padx=10,pady=(2,7));self.action_row=action_row
-  self.banner=tk.Label(action_row,textvariable=self.status,anchor='w',justify='left',wraplength=480,bg='#e6eef8',fg='#193f69',font=('Arial',10,'bold'));self.banner.pack(side='left',fill='x',expand=True);self.banner.bind('<Configure>',lambda e:self.banner.configure(wraplength=max(100,e.width-4)))
-  self.cont=ttk.Button(action_row,text='WAITING FOR TEST',style='Action.TButton',command=self.continue_test,state='disabled');self.cont.pack(side='right',padx=(6,0))
-  tbl=ttk.Frame(self.test);tbl.pack(fill='both',expand=True)
-  self.tree=ttk.Treeview(tbl,columns=('stage','item','expected','actual','result'),show='headings',height=12);self.tree.pack(side='left',fill='both',expand=True);sb=ttk.Scrollbar(tbl,command=self.tree.yview);sb.pack(side='right',fill='y');self.tree.configure(yscrollcommand=sb.set)
-  for k,w in [('stage',135),('item',190),('expected',190),('actual',270),('result',80)]:self.tree.heading(k,text=k.title());self.tree.column(k,width=w,minwidth=75)
-  for k,c in [('PASS','#17643b'),('FAIL','#b32626'),('ERROR','#b32626'),('INCOMPLETE','#95600b'),('SKIP','#95600b'),('RECORD','#526477')]:self.tree.tag_configure(k,foreground=c)
+  # Compact flow dashboard: fixed stage overview on the left, controls on the right.
+  self.rows=[];self.active_stage=None;self.follow=True;self.detail_stage=None;self.finished=False
+  body=ttk.Frame(self.test);body.pack(fill='both',expand=True,pady=(6,0));body.columnconfigure(0,weight=1,minsize=330);body.columnconfigure(1,weight=0,minsize=265);body.rowconfigure(0,weight=1)
+  left=ttk.Frame(body);left.grid(row=0,column=0,sticky='nsew',padx=(0,8));left.columnconfigure(0,weight=1);left.rowconfigure(1,weight=2);left.rowconfigure(3,weight=2)
+  flow_header=ttk.Frame(left);flow_header.grid(row=0,column=0,sticky='ew',pady=(0,4))
+  ttk.Label(flow_header,text='FQC TEST FLOW',font=('Arial',11,'bold')).pack(side='left')
+  self.stage_text=tk.StringVar(value='READY | 0 / 12');ttk.Label(flow_header,textvariable=self.stage_text,font=('Arial',10,'bold')).pack(side='right')
+  overview=ttk.Frame(left);overview.grid(row=1,column=0,sticky='nsew');overview.rowconfigure(0,weight=1);overview.columnconfigure(0,weight=1)
+  self.flow=ttk.Treeview(overview,columns=('step','stage','result','actual'),show='headings',height=12,style='Flow.Treeview',selectmode='browse')
+  self.flow.grid(row=0,column=0,sticky='nsew');ys=ttk.Scrollbar(overview,command=self.flow.yview);ys.grid(row=0,column=1,sticky='ns');self.flow.configure(yscrollcommand=ys.set)
+  for key,title,w,minimum,stretch in [('step','Step',44,38,False),('stage','Test Item',152,100,True),('result','Status',90,75,False),('actual','Actual / Detail',255,95,True)]:
+   self.flow.heading(key,text=title);self.flow.column(key,width=w,minwidth=minimum,stretch=stretch,anchor='center' if key in ('step','result') else 'w')
+  self.flow.bind('<<TreeviewSelect>>',self.select_stage);self.flow.bind('<Configure>',lambda _:self.flow.see(self.active_stage) if self.follow and self.active_stage and self.flow.exists(self.active_stage) else None)
+  detail_header=ttk.Frame(left);detail_header.grid(row=2,column=0,sticky='ew',pady=(6,3))
+  self.detail_title=tk.StringVar(value='CHECK DETAILS')
+  ttk.Label(detail_header,textvariable=self.detail_title,font=('Arial',10,'bold')).pack(side='left')
+  ttk.Button(detail_header,text='All checks',command=self.show_all).pack(side='right')
+  ttk.Button(detail_header,text='Follow current',command=self.follow_current).pack(side='right',padx=4)
+  detail=ttk.Frame(left);detail.grid(row=3,column=0,sticky='nsew');detail.columnconfigure(0,weight=1);detail.rowconfigure(0,weight=1)
+  self.tree=ttk.Treeview(detail,columns=('item','expected','actual','result'),show='headings',height=4,style='Detail.Treeview')
+  self.tree.grid(row=0,column=0,sticky='nsew');vs=ttk.Scrollbar(detail,command=self.tree.yview);vs.grid(row=0,column=1,sticky='ns');hs=ttk.Scrollbar(detail,orient='horizontal',command=self.tree.xview);hs.grid(row=1,column=0,sticky='ew');self.tree.configure(yscrollcommand=vs.set,xscrollcommand=hs.set)
+  for k,w in [('item',175),('expected',135),('actual',155),('result',85)]:self.tree.heading(k,text=k.title());self.tree.column(k,width=w,minwidth=70)
+  for k,bg,fg in [('PASS','#dcf4e5','#14633a'),('FAIL','#fbe2e3','#a62b2b'),('ERROR','#fbe2e3','#a62b2b'),('INCOMPLETE','#fff1d1','#85550b'),('SKIP','#eeeef0','#626b75'),('RECORD','#e9eff7','#405b79'),('RUNNING','#dceeff','#145486'),('WAIT','#fff1d1','#85550b'),('PENDING','#f5f7fa','#697586')]:
+   for tr in (self.flow,self.tree):tr.tag_configure(k,background=bg,foreground=fg)
+  right=ttk.Frame(body,width=275);right.grid(row=0,column=1,sticky='nsew');right.grid_propagate(False)
+  right.columnconfigure(0,weight=1);right.rowconfigure(1,weight=1)
+  ttk.Label(right,text='CURRENT ACTION',font=('Arial',11,'bold')).grid(row=0,column=0,sticky='w',pady=(0,4))
+  self.action_panel=tk.Frame(right,bg='#e6eef8',highlightthickness=1,highlightbackground='#8da6c1');self.action_panel.grid(row=1,column=0,sticky='nsew')
+  self.action_title=tk.StringVar(value='READY');self.action_text=tk.StringVar(value='Complete Production Data. Scan SN and MAC. Confirm Battery OFF and four approved loads, then start.')
+  self.status=tk.StringVar(value=self.settings_error or 'READY FOR TEST')
+  self.action_heading=tk.Label(self.action_panel,textvariable=self.action_title,font=('Arial',11,'bold'),anchor='w',justify='left',wraplength=250,bg='#e6eef8',fg='#193f69');self.action_heading.pack(fill='x',padx=9,pady=(5,2))
+  # Scrollable action text keeps long instructions and safety warnings readable at small sizes.
+  inst_frame=tk.Frame(self.action_panel,bg='#e6eef8');inst_frame.pack(fill='both',expand=True,padx=1)
+  self.instruction=tk.Text(inst_frame,height=4,width=1,wrap='word',font=('Arial',11),relief='flat',borderwidth=0,bg='#e6eef8',fg='#193f69',padx=8,pady=3,cursor='arrow');self.instruction.pack(side='left',fill='both',expand=True);inst_scroll=ttk.Scrollbar(inst_frame,command=self.instruction.yview);inst_scroll.pack(side='right',fill='y');self.instruction.configure(state='disabled',yscrollcommand=inst_scroll.set)
+  self.action_text.trace_add('write',lambda *_:self.refresh_instruction());self.refresh_instruction()
+  self.action_row=tk.Frame(self.action_panel,bg='#e6eef8');self.action_row.pack(side='bottom',fill='x',padx=7,pady=(2,6),before=inst_frame)
+  self.banner=tk.Label(self.action_row,textvariable=self.status,anchor='w',justify='left',wraplength=245,bg='#e6eef8',fg='#193f69',font=('Arial',9));self.banner.pack(fill='x')
+  self.cont=ttk.Button(self.action_row,text='WAITING FOR TEST',style='Action.TButton',command=self.continue_test,state='disabled');self.cont.pack(fill='x',pady=(3,0))
+  result_panel=ttk.LabelFrame(right,text='RESULT / RELEASE',padding=7);result_panel.grid(row=2,column=0,sticky='ew',pady=(6,0))
+  self.result_text=tk.StringVar(value='NOT STARTED');self.result_label=tk.Label(result_panel,textvariable=self.result_text,font=('Arial',17,'bold'),fg='#526477',anchor='w');self.result_label.pack(fill='x')
+  self.release_text=tk.StringVar(value='Release: NOT TESTED');self.release_label=tk.Label(result_panel,textvariable=self.release_text,font=('Arial',10,'bold'),fg='#526477',anchor='w',justify='left',wraplength=248);self.release_label.pack(fill='x')
+  self.battery_text=tk.StringVar(value='Battery: UNVERIFIED');ttk.Label(result_panel,textvariable=self.battery_text,font=('Arial',10,'bold')).pack(anchor='w',pady=(2,0))
+  self.count_text=tk.StringVar(value='PASS 0  |  FAIL 0  |  ERROR 0');ttk.Label(result_panel,textvariable=self.count_text,font=('Arial',9),wraplength=245,justify='left').pack(anchor='w',pady=(3,0))
+  self.progress=ttk.Progressbar(right,maximum=len(STAGES),mode='determinate');self.progress.grid(row=3,column=0,sticky='ew',pady=(6,4))
+  bar=ttk.Frame(right);bar.grid(row=4,column=0,sticky='ew');bar.columnconfigure(0,weight=1);bar.columnconfigure(1,weight=1)
+  self.start_btn=tk.Button(bar,text='START FQC TEST',command=self.start,bg='#16794c',fg='white',activebackground='#12643f',activeforeground='white',font=('Arial',10,'bold'),relief='flat',pady=6);self.start_btn.grid(row=0,column=0,columnspan=2,sticky='ew',pady=(0,5))
+  self.stop_btn=tk.Button(bar,text='STOP',command=self.stop,state='disabled',bg='#ba3434',fg='white',activebackground='#a32b2b',activeforeground='white',font=('Arial',10,'bold'),relief='flat',pady=5);self.stop_btn.grid(row=1,column=0,sticky='ew',padx=(0,3))
+  self.open_btn=ttk.Button(bar,text='Open Records',command=self.open_records);self.open_btn.grid(row=1,column=1,sticky='ew',padx=(3,0))
+  self.reset_flow()
   self.cfgvars={};self.cfgwidgets=[]
   labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH required (%)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator action timeout (seconds)','check_outage':'Require initial Adapter Outage status (optional)','check_rmdu_pse':'Legacy RMDU PSE option (not used in V1.0.6)'}
   for i,(k,v) in enumerate(self.settings.items()):
@@ -127,7 +196,7 @@ class App:
     old=json.loads(p.read_text(encoding='utf-8'))['meta'];a=old['sn']==values['sn'];b=mac(old['mac'])==values['mac']
     if a!=b:raise DataError('Historical SN / MAC collision')
   except Exception as e:messagebox.showerror(APP,str(e) if isinstance(e,DataError) else 'Invalid setup or record history');return
-  self.running=True;self.prompt_pending=False;self.cancel.clear();self.answer.clear();self.tree.delete(*self.tree.get_children());self.lock(True);self.nb.select(self.test);self.stage_text.set('STARTING | 0 / 12');self.progress['value']=0;self.set_action('AUTOMATIC CHECK','Starting inspection. Keep all approved fixture connections unchanged.','Starting inspection...', 'blue');self.cont.configure(text='AUTOMATIC CHECK');settings=dict(self.settings)
+  self.running=True;self.prompt_pending=False;self.cancel.clear();self.answer.clear();self.reset_flow();self.result_text.set('RUNNING');self.result_label.configure(fg='#145486');self.release_text.set('Release: HOLD');self.release_label.configure(fg='#85550b');self.lock(True);self.nb.select(self.test);self.stage_text.set('STARTING | 0 / 12');self.progress['value']=0;self.set_action('AUTOMATIC CHECK','Starting inspection. Keep all approved fixture connections unchanged.','Starting inspection...', 'blue');self.cont.configure(text='AUTOMATIC CHECK');settings=dict(self.settings)
   def notify(k,v):self.events.put((k,v))
   def prompt(text):
    self.answer.clear();notify('prompt',text)
@@ -150,42 +219,85 @@ class App:
   for w in (self.action_heading,self.instruction,self.banner):w.configure(bg=bg,fg=fg)
  def continue_test(self):
   if self.prompt_pending and self.running and not self.cancel.is_set():
-   self.diag.log('OPERATOR_ACK',button=self.cont.cget('text'));self.prompt_pending=False;self.cont.configure(state='disabled',text='CHECKING DUT...');self.action_title.set('CHECKING DUT - KEEP CURRENT STATE');self.status.set('Reading Web status. Please wait...');self.answer.set()
+   self.diag.log('OPERATOR_ACK',button=self.cont.cget('text'));self.prompt_pending=False;self.cont.configure(state='disabled',text='CHECKING DUT...');self.action_title.set('CHECKING DUT - KEEP CURRENT STATE');self.status.set('Reading Web status. Please wait...');self.update_flow();self.answer.set()
  def stop(self):
   if self.running:self.cancel.set();self.answer.set();self.prompt_pending=False;self.cont.configure(state='disabled',text='STOPPING');self.set_action('STOPPING','Keep external power connected. Verify Battery OFF with an engineer if required.','Stopping test...', 'red')
+ def refresh_instruction(self):
+  self.instruction.configure(state='normal');self.instruction.delete('1.0','end');self.instruction.insert('1.0',self.action_text.get());self.instruction.configure(state='disabled')
+ def reset_flow(self):
+  self.rows=[];self.active_stage=None;self.detail_stage=None;self.finished=False;self.follow=True
+  self.flow.delete(*self.flow.get_children());self.tree.delete(*self.tree.get_children())
+  for i,(stage,_) in enumerate(STAGES,1):self.flow.insert('','end',iid=stage,values=(f'{i:02d}',stage,'PENDING',''),tags=('PENDING',))
+  self.detail_title.set('CHECK DETAILS');self.result_text.set('NOT STARTED');self.release_text.set('Release: NOT TESTED');self.battery_text.set('Battery: UNVERIFIED');self.count_text.set('PASS 0  |  FAIL 0  |  ERROR 0')
+ def select_stage(self,_=None):
+  sel=self.flow.selection()
+  if sel:
+   self.detail_stage=sel[0]
+   if self.detail_stage!=self.active_stage:self.follow=False
+   self.refresh_details()
+ def show_all(self):
+  self.follow=False;self.detail_stage=None;self.flow.selection_remove(*self.flow.selection());self.refresh_details()
+ def follow_current(self):
+  self.follow=True
+  if self.active_stage:self.focus_stage(self.active_stage)
+ def focus_stage(self,stage):
+  self.detail_stage=stage;self.flow.selection_set(stage);self.flow.see(stage);self.refresh_details()
+ def refresh_details(self):
+  self.tree.delete(*self.tree.get_children())
+  self.detail_title.set('DETAILS: '+self.detail_stage if self.detail_stage else 'ALL CHECKS')
+  for r in self.rows:
+   if self.detail_stage is None or r['stage']==self.detail_stage:
+    item=r['item'] if self.detail_stage else r['stage']+' / '+r['item']
+    self.tree.insert('','end',values=(item,r['expected'],r['actual'],r['result']),tags=(r['result'],))
+ def update_flow(self):
+  done=0
+  for stage,_ in STAGES:
+   records=[r for r in self.rows if r['stage']==stage]
+   status,actual=flow_state(stage,records,self.active_stage,self.finished)
+   values=self.flow.item(stage,'values');self.flow.item(stage,values=(values[0],stage,status,actual),tags=(status,))
+   if stage_completed(records) and (self.finished or stage!=self.active_stage):done+=1
+  self.progress['value']=done
+  self.stage_text.set(f'{done} / {len(STAGES)} completed')
+  c=result_counts(self.rows);self.count_text.set(f"PASS {c['PASS']}  |  FAIL {c['FAIL']}  |  ERROR {c['ERROR']}\nSKIP {c['SKIP']}  |  INCOMPLETE {c['INCOMPLETE']}  |  RECORD {c['RECORD']}")
+  self.battery_text.set('Battery: '+battery_display(self.rows))
  def drain(self):
   self.diag.pulse()
   try:
    while True:
     k,v=self.events.get_nowait()
-    if k=='row':self.tree.insert('','end',values=(v['stage'],v['item'],v['expected'],v['actual'],v['result']),tags=(v['result'],));self.tree.yview_moveto(1)
+    if k=='row':
+     self.rows.append(v);self.update_flow();self.refresh_details()
     elif k=='stage' and not self.cancel.is_set():
      if v in [x[0] for x in STAGES]:
-      idx=[x[0] for x in STAGES].index(v);self.stage_text.set(f'STEP {idx+1:02d} / {len(STAGES)} | {v}');self.progress['value']=idx
-      self.set_action('AUTOMATIC CHECK',STAGES[idx][1],'Reading DUT...', 'blue');self.cont.configure(state='disabled',text='AUTOMATIC CHECK')
-     else:self.set_action('AUTOMATIC CHECK',v,'Keep external power connected. Please wait...', 'blue')
+      self.active_stage=v;self.update_flow()
+      if self.follow:self.focus_stage(v)
+      self.set_action('AUTOMATIC CHECK',dict(STAGES)[v],'Reading DUT...', 'blue');self.cont.configure(state='disabled',text='AUTOMATIC CHECK')
+     else:self.set_action('AUTOMATIC CHECK',v,'Keep remaining power connected. Please wait...', 'blue')
     elif k=='prompt' and not self.cancel.is_set():
-     self.nb.select(self.test);self.prompt_pending=True;self.set_action('OPERATOR ACTION REQUIRED',v['text'],'Complete the physical action before pressing the button.', 'amber');self.cont.configure(state='normal',text=v['button']);self.diag.log('PROMPT_SHOWN',stage=v['stage'],button=v['button'])
+     self.nb.select(self.test);self.prompt_pending=True;self.set_action('OPERATOR ACTION REQUIRED',v['text'],'Perform action, then confirm.', 'amber');self.cont.configure(state='normal',text=v['button']);self.diag.log('PROMPT_SHOWN',stage=v['stage'],button=v['button'])
+     if self.active_stage and self.flow.item(self.active_stage,'tags')==('RUNNING',):
+      vals=self.flow.item(self.active_stage,'values');self.flow.item(self.active_stage,values=(vals[0],vals[1],'WAIT',vals[3]),tags=('WAIT',))
     elif k=='poll' and not self.cancel.is_set():self.status.set(v)
     elif k=='done':
      result,path,rows=v;self.running=False;self.prompt_pending=False;self.lock(False);self.cont.configure(text='TEST ENDED');self.last_dir=path;self.diag.log('TEST_COMPLETE',result=result)
-     if rows and all(any(r['stage']==stage for r in rows) for stage,_ in STAGES):self.progress['value']=len(STAGES)
-     self.stage_text.set('TEST ENDED | '+result)
-     counts=result_counts(rows)
-     stats=result+' | '+' / '.join(f'{k}: {counts[k]}' for k in ('PASS','FAIL','SKIP','ERROR','INCOMPLETE'))
-     bad=[r for r in rows if r['result'] in ('FAIL','ERROR','INCOMPLETE')]
+     self.rows=rows;self.finished=True;self.active_stage=None;self.update_flow();self.refresh_details()
+     functional,release=display_results(rows,result)
+     self.result_text.set(functional);self.result_label.configure(fg='#17643b' if functional=='PASS' else '#a12626' if functional in ('FAIL','ERROR') else '#85550b')
+     self.release_text.set('Release: '+release);self.release_label.configure(fg='#17643b' if result=='PASS' else '#a12626')
+     bad=[r for r in rows if r['result'] in ('FAIL','ERROR','INCOMPLETE','SKIP') and r['item']!='Engineering sample mode']
      if result=='PASS':message='Results saved. Open Records to review the summary and detail.'
      elif bad:
       first=bad[0];message=f"{first['stage']} / {first['item']}: {first['actual']} (Expected: {first['expected']})"
-      if len(bad)>1:message+=f" | +{len(bad)-1} more; see test records."
+      if len(bad)>1:message+=f" | +{len(bad)-1} more; see All checks."
       message+=' | Do not release DUT.'
       if any(r['item']=='Battery safety' for r in rows):message+=' Keep external power connected; contact engineering.'
-     else:message='Review skipped items and records. Do not release the DUT.' if rows else path
-     self.set_action('TEST ENDED',message,stats,'green' if result=='PASS' else 'red')
+     elif rows:message='Engineering sample only. All functional results recorded; do not release DUT.'
+     else:message=path
+     self.set_action('TEST ENDED',message,'Record result: '+result,'green' if result=='PASS' else 'red' if functional in ('FAIL','ERROR') else 'amber')
      if bad:
-      for item in self.tree.get_children():
-       if set(self.tree.item(item,'tags')) & {'FAIL','ERROR','INCOMPLETE'}:self.tree.see(item);self.tree.selection_set(item);break
-
+      if bad[0]['stage'] in [x[0] for x in STAGES]:self.focus_stage(bad[0]['stage'])
+      else:self.show_all()
+     else:self.show_all()
   except queue.Empty:pass
   self.drain_id=self.root.after(100,self.drain)
  def open_records(self):

@@ -42,3 +42,8 @@
 - Keep one guarded POST, fresh identity, RMDU/Battery presence, default 10 s OFF wait and bounded read-only retries.
 - Ordinary failures continue; fresh removal and shutdown preconditions prevent commands/prompts when unsafe. Final identity independent of earlier FAIL.
 - Same GUI layout, updated steps/prompts and historical report compatibility. Legacy RMDU PSE setting is ignored.
+
+## V1.0.7
+- Compact left/right FQC dashboard inspired by the supplied user-owned production-flow reference; 12 stage rows with status background and selectable Expected/Actual details.
+- Functional result, release HOLD/PASS, official record result, Battery OFF readback and progress displayed independently. Ordinary FAIL still continues; STOP/SKIP do not inflate completed progress.
+- No change to Engine, WebClient, approved thresholds, identity/safety gates, record schema, or operator sequence. Version alignment and dashboard tests updated.

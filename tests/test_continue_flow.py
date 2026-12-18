@@ -90,5 +90,5 @@ def test_master_mixed_versions(tmp_path):
  ws=load_workbook(tmp_path/'FQC_Master_Record.xlsx').active
  values=list(ws.values);rows={d['Program Version']:d for d in [dict(zip(values[0],row)) for row in values[1:]]}
  assert rows['1.0.5']['AC to RMDU']=='PASS' and rows['1.0.5']['Solar Removal'] is None
- assert rows['1.0.6']['Solar Removal']=='PASS' and rows['1.0.6']['AC Removal']=='PASS' and rows['1.0.6']['Final Identity']=='PASS'
- assert rows['1.0.6']['AC to RMDU'] is None
+ assert rows[r['version']]['Solar Removal']=='PASS' and rows[r['version']]['AC Removal']=='PASS' and rows[r['version']]['Final Identity']=='PASS'
+ assert rows[r['version']]['AC to RMDU'] is None
