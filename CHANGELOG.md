@@ -1,3 +1,10 @@
+## V1.0.5
+- BMSID readiness polling, 30 s nominal maximum, continue after FAIL.
+- Use current MPS for OFF and final OFF; preserve external/source safety gates; no post-shutdown Battery telemetry reads.
+- Continue independent stages on normal FAIL. Mark blocked dependent stages SKIP, maintain no-release policy and STOP.
+- Show expected/actual/counts on UI and in Excel; preserve historical record compatibility.
+- Field confirmation V1.0.4 shutdown and AC-to-RMDU passed; SOC99% FAIL and one BMSID empty run.
+ 
 ## V1.0.4
 - Allow verified user-confirmed dynamic Adapter/Battery source selection during Battery ON; preserve identity and all four presence guards.
 - Record full shutdown precheck MPS, specific missing presence condition, POST attempted/response, and separate Battery OFF verification.
@@ -28,3 +35,10 @@
 - Dedicated high-visibility action panel, step progress, action-specific buttons, live read attempts; final status no longer replaced by a long path. Prompt and acknowledgment events are timestamped.
 - Battery ON: 11 reads with ten one-second waits, then one explicit recheck opportunity before final FAIL/ERROR. No control or AC removal if battery state is unverified. Door and AC checks show live feedback. Shutdown timing, safety guards and specification limits are unchanged.
 - V1.0.1 field record confirmed successful login and 100 Mbps. Actual battery remained NO after the first poll; physical cause unknown. PSE values 28/1/0/1 W failed the approved spec; sample SN remained 12 characters. No relaxed acceptance rules.
+
+## V1.0.6
+- Items 1–8 retained; item 9 Solar removal, item 10 AC removal, item 11 automatic Battery Shutdown, item 12 final SN/MAC.
+- Solar / Adapter / Battery Power NO are the respective functional judgments. RMDU stays present; no Efuse switching judgment after item 8.
+- Keep one guarded POST, fresh identity, RMDU/Battery presence, default 10 s OFF wait and bounded read-only retries.
+- Ordinary failures continue; fresh removal and shutdown preconditions prevent commands/prompts when unsafe. Final identity independent of earlier FAIL.
+- Same GUI layout, updated steps/prompts and historical report compatibility. Legacy RMDU PSE setting is ignored.

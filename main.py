@@ -10,7 +10,7 @@ from records import persist,rebuild_master,repair_records
 from gui_diagnostics import GuiDiagnostics
 ROOT=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 APP='OPH-4941 FQC Test Tool V'+VERSION
-STAGES=[('Ethernet','Checking the Ethernet link speed (100 Mbps).'),('System','Logging in and reading DUT identity / approved firmware.'),('LTE / SIM','Reading LTE and SIM information.'),('Initial Power','Checking AC, RMDU, Solar and Battery OFF.'),('PSE Output','Checking all four connected PSE loads and eFuse states.'),('Battery Enable','Preparing the Battery Switch test.'),('Door Switch','Preparing the Door Switch test.'),('Battery Inspection','Checking battery shipment specifications.'),('Battery Shutdown','Preparing safe battery shutdown.'),('AC to RMDU','Preparing AC to RMDU switching test.'),('Final Shipping','Verifying the final Battery OFF state and DUT identity.')]
+STAGES=[('Ethernet','Checking the Ethernet link speed (100 Mbps).'),('System','Logging in and reading DUT identity / approved firmware.'),('LTE / SIM','Reading LTE and SIM information.'),('Initial Power','Checking AC, RMDU, Solar and Battery OFF.'),('PSE Output','Checking all four connected PSE loads and eFuse states.'),('Battery Enable','Preparing the Battery Switch test.'),('Door Switch','Preparing the Door Switch test.'),('Battery Inspection','Checking battery shipment specifications.'),('Solar Removal','Preparing Solar VDC input removal.'),('AC Removal','Preparing AC input removal.'),('Battery Shutdown','Automatically shutting down battery; keep RMDU connected.'),('Final Identity','Verifying final SN and MAC against GUI inputs.')]
 MAIN_KEYS=('po','sn','mac','ip')
 FIELDS=[('Operator','operator',''),('PO','po',''),('DUT IP','ip','192.168.1.1'),('Approved FW','FW',''),('Username','user','admin'),('Password','password','admin'),('Scan SN (15 chars)','sn',''),('Scan MAC','mac','')]
 PRODUCTION_KEYS=('operator','FW','user','password')
@@ -58,7 +58,7 @@ class App:
   self.direct.trace_add('write',mode_changed);self.sample.trace_add('write',mode_changed);mode_changed()
   bar=ttk.Frame(self.test);bar.pack(fill='x',side='bottom',pady=(5,0))
   self.start_btn=ttk.Button(bar,text='START FQC TEST',style='Action.TButton',command=self.start);self.start_btn.pack(side='left');self.stop_btn=ttk.Button(bar,text='STOP',style='Action.TButton',command=self.stop,state='disabled');self.stop_btn.pack(side='left',padx=6);self.open_btn=ttk.Button(bar,text='Open Records',command=self.open_records);self.open_btn.pack(side='right')
-  self.stage_text=tk.StringVar(value='READY | 0 / 11');ttk.Label(self.test,textvariable=self.stage_text,font=('Arial',11,'bold')).pack(anchor='w',pady=(7,2))
+  self.stage_text=tk.StringVar(value='READY | 0 / 12');ttk.Label(self.test,textvariable=self.stage_text,font=('Arial',11,'bold')).pack(anchor='w',pady=(7,2))
   self.progress=ttk.Progressbar(self.test,maximum=len(STAGES),mode='determinate');self.progress.pack(fill='x')
   self.action_panel=tk.Frame(self.test,bg='#e6eef8',highlightthickness=1,highlightbackground='#8da6c1');self.action_panel.pack(fill='x',pady=7)
   self.action_title=tk.StringVar(value='NEXT ACTION');self.action_text=tk.StringVar(value='Complete Production Data. Scan SN and MAC. Confirm Battery OFF and four approved loads, then start.')
@@ -68,11 +68,11 @@ class App:
   self.banner=tk.Label(action_row,textvariable=self.status,anchor='w',justify='left',wraplength=480,bg='#e6eef8',fg='#193f69',font=('Arial',10,'bold'));self.banner.pack(side='left',fill='x',expand=True);self.banner.bind('<Configure>',lambda e:self.banner.configure(wraplength=max(100,e.width-4)))
   self.cont=ttk.Button(action_row,text='WAITING FOR TEST',style='Action.TButton',command=self.continue_test,state='disabled');self.cont.pack(side='right',padx=(6,0))
   tbl=ttk.Frame(self.test);tbl.pack(fill='both',expand=True)
-  self.tree=ttk.Treeview(tbl,columns=('stage','item','actual','result'),show='headings',height=12);self.tree.pack(side='left',fill='both',expand=True);sb=ttk.Scrollbar(tbl,command=self.tree.yview);sb.pack(side='right',fill='y');self.tree.configure(yscrollcommand=sb.set)
-  for k,w in [('stage',155),('item',235),('actual',350),('result',100)]:self.tree.heading(k,text=k.title());self.tree.column(k,width=w,minwidth=75)
-  for k,c in [('PASS','#17643b'),('FAIL','#b32626'),('ERROR','#b32626'),('INCOMPLETE','#95600b'),('RECORD','#526477')]:self.tree.tag_configure(k,foreground=c)
+  self.tree=ttk.Treeview(tbl,columns=('stage','item','expected','actual','result'),show='headings',height=12);self.tree.pack(side='left',fill='both',expand=True);sb=ttk.Scrollbar(tbl,command=self.tree.yview);sb.pack(side='right',fill='y');self.tree.configure(yscrollcommand=sb.set)
+  for k,w in [('stage',135),('item',190),('expected',190),('actual',270),('result',80)]:self.tree.heading(k,text=k.title());self.tree.column(k,width=w,minwidth=75)
+  for k,c in [('PASS','#17643b'),('FAIL','#b32626'),('ERROR','#b32626'),('INCOMPLETE','#95600b'),('SKIP','#95600b'),('RECORD','#526477')]:self.tree.tag_configure(k,foreground=c)
   self.cfgvars={};self.cfgwidgets=[]
-  labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH required (%)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator action timeout (seconds)','check_outage':'Require Adapter Outage status (optional)','check_rmdu_pse':'Require RMDU PSE 1/2 ON, 3/4 OFF (optional)'}
+  labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH required (%)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator action timeout (seconds)','check_outage':'Require initial Adapter Outage status (optional)','check_rmdu_pse':'Legacy RMDU PSE option (not used in V1.0.6)'}
   for i,(k,v) in enumerate(self.settings.items()):
    self.cfgvars[k]=tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=str(v));row=i//2;col=(i%2)*2
    if isinstance(v,bool):w=ttk.Checkbutton(self.cfg,text=labels[k],variable=self.cfgvars[k]);w.grid(row=row,column=col,columnspan=2,sticky='w',pady=8)
@@ -86,7 +86,7 @@ class App:
   ttk.Label(self.rec,text='Each test: Summary + Detail Excel. Master is rebuilt from completed result.json files.\nClose Excel before repairing records. Recovery preserves ERROR; retest is required.').pack(anchor='w',pady=8)
   ttk.Button(self.rec,text='Open Records Folder',command=self.open_records).pack(anchor='w',pady=5)
   self.repair_btn=ttk.Button(self.rec,text='Repair Records / Rebuild Master',command=self.repair);self.repair_btn.pack(anchor='w',pady=5)
-  root.after(100,self.drain)
+  self.drain_id=root.after(100,self.drain)
  def repair(self):
   if self.running:return
   try:
@@ -127,7 +127,7 @@ class App:
     old=json.loads(p.read_text(encoding='utf-8'))['meta'];a=old['sn']==values['sn'];b=mac(old['mac'])==values['mac']
     if a!=b:raise DataError('Historical SN / MAC collision')
   except Exception as e:messagebox.showerror(APP,str(e) if isinstance(e,DataError) else 'Invalid setup or record history');return
-  self.running=True;self.prompt_pending=False;self.cancel.clear();self.answer.clear();self.tree.delete(*self.tree.get_children());self.lock(True);self.nb.select(self.test);self.stage_text.set('STARTING | 0 / 11');self.progress['value']=0;self.set_action('AUTOMATIC CHECK','Starting inspection. Keep all approved fixture connections unchanged.','Starting inspection...', 'blue');self.cont.configure(text='AUTOMATIC CHECK');settings=dict(self.settings)
+  self.running=True;self.prompt_pending=False;self.cancel.clear();self.answer.clear();self.tree.delete(*self.tree.get_children());self.lock(True);self.nb.select(self.test);self.stage_text.set('STARTING | 0 / 12');self.progress['value']=0;self.set_action('AUTOMATIC CHECK','Starting inspection. Keep all approved fixture connections unchanged.','Starting inspection...', 'blue');self.cont.configure(text='AUTOMATIC CHECK');settings=dict(self.settings)
   def notify(k,v):self.events.put((k,v))
   def prompt(text):
    self.answer.clear();notify('prompt',text)
@@ -137,8 +137,8 @@ class App:
    if self.cancel.wait(seconds):raise Abort('Operator stopped')
   def worker():
    try:
-    r=Engine(client,values,settings,ethernet,prompt,notify,wait,self.cancel.is_set).run();path=persist(ROOT/'records',r);notify('done',(r['overall'],str(path)))
-   except Exception as e:notify('done',('ERROR','Record / runtime error: '+type(e).__name__))
+    r=Engine(client,values,settings,ethernet,prompt,notify,wait,self.cancel.is_set).run();path=persist(ROOT/'records',r);notify('done',(r['overall'],str(path),r['rows']))
+   except Exception as e:notify('done',('ERROR','Record / runtime error: '+type(e).__name__,[]))
    finally:client.close()
   threading.Thread(target=worker,daemon=True).start()
  def lock(self,on):
@@ -158,7 +158,7 @@ class App:
   try:
    while True:
     k,v=self.events.get_nowait()
-    if k=='row':self.tree.insert('','end',values=(v['stage'],v['item'],v['actual'],v['result']),tags=(v['result'],));self.tree.yview_moveto(1)
+    if k=='row':self.tree.insert('','end',values=(v['stage'],v['item'],v['expected'],v['actual'],v['result']),tags=(v['result'],));self.tree.yview_moveto(1)
     elif k=='stage' and not self.cancel.is_set():
      if v in [x[0] for x in STAGES]:
       idx=[x[0] for x in STAGES].index(v);self.stage_text.set(f'STEP {idx+1:02d} / {len(STAGES)} | {v}');self.progress['value']=idx
@@ -168,18 +168,32 @@ class App:
      self.nb.select(self.test);self.prompt_pending=True;self.set_action('OPERATOR ACTION REQUIRED',v['text'],'Complete the physical action before pressing the button.', 'amber');self.cont.configure(state='normal',text=v['button']);self.diag.log('PROMPT_SHOWN',stage=v['stage'],button=v['button'])
     elif k=='poll' and not self.cancel.is_set():self.status.set(v)
     elif k=='done':
-     result,path=v;self.running=False;self.prompt_pending=False;self.lock(False);self.cont.configure(text='TEST ENDED');self.last_dir=path;self.diag.log('TEST_COMPLETE',result=result)
-     if result=='PASS':self.progress['value']=len(STAGES)
+     result,path,rows=v;self.running=False;self.prompt_pending=False;self.lock(False);self.cont.configure(text='TEST ENDED');self.last_dir=path;self.diag.log('TEST_COMPLETE',result=result)
+     if rows and all(any(r['stage']==stage for r in rows) for stage,_ in STAGES):self.progress['value']=len(STAGES)
      self.stage_text.set('TEST ENDED | '+result)
-     self.set_action('TEST ENDED', 'Results saved. Open Records to review the summary and detail.' if result=='PASS' else 'Review the results below and open the records. Do not release the DUT. If Battery OFF is not verified, keep external power connected and contact engineering.',result+(' | '+path if path.startswith('Record / runtime error:') else ''), 'green' if result=='PASS' else 'red')
+     counts=result_counts(rows)
+     stats=result+' | '+' / '.join(f'{k}: {counts[k]}' for k in ('PASS','FAIL','SKIP','ERROR','INCOMPLETE'))
+     bad=[r for r in rows if r['result'] in ('FAIL','ERROR','INCOMPLETE')]
+     if result=='PASS':message='Results saved. Open Records to review the summary and detail.'
+     elif bad:
+      first=bad[0];message=f"{first['stage']} / {first['item']}: {first['actual']} (Expected: {first['expected']})"
+      if len(bad)>1:message+=f" | +{len(bad)-1} more; see test records."
+      message+=' | Do not release DUT.'
+      if any(r['item']=='Battery safety' for r in rows):message+=' Keep external power connected; contact engineering.'
+     else:message='Review skipped items and records. Do not release the DUT.' if rows else path
+     self.set_action('TEST ENDED',message,stats,'green' if result=='PASS' else 'red')
+     if bad:
+      for item in self.tree.get_children():
+       if set(self.tree.item(item,'tags')) & {'FAIL','ERROR','INCOMPLETE'}:self.tree.see(item);self.tree.selection_set(item);break
+
   except queue.Empty:pass
-  self.root.after(100,self.drain)
+  self.drain_id=self.root.after(100,self.drain)
  def open_records(self):
   p=ROOT/'records';p.mkdir(exist_ok=True)
   if hasattr(os,'startfile'):os.startfile(str(p))
   else:messagebox.showinfo(APP,str(p))
  def close(self):
   if self.running:messagebox.showwarning(APP,'Stop and wait for records before closing.');return
-  self.diag.shutdown();self.root.destroy()
+  self.root.after_cancel(self.drain_id);self.diag.shutdown();self.root.destroy()
 if __name__=='__main__':
  root=tk.Tk();App(root);root.mainloop()

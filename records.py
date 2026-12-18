@@ -4,7 +4,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Font,PatternFill,Alignment
 from openpyxl.utils import get_column_letter
-from core import atomic_json,VERSION
+from core import atomic_json,VERSION,result_counts
 
 def safe(v):
  if isinstance(v,str) and v.startswith(('=','+','-','@')):return "'"+v
@@ -18,6 +18,7 @@ def sheet(wb,name,headers,rows):
  for r in ws.iter_rows(min_row=2):
   for c in r:
    c.alignment=Alignment(vertical='top',wrap_text=True)
+   if c.value=='SKIP':c.font=Font(bold=True,color='735A0A');c.fill=PatternFill('solid',fgColor='FFF1CF')
    if c.value in ('PASS','FAIL','ERROR','INCOMPLETE'):
     c.font=Font(bold=True,color='17643B' if c.value=='PASS' else '9C2525');c.fill=PatternFill('solid',fgColor='E2F0E6' if c.value=='PASS' else 'FCE8E6')
  for i,col in enumerate(ws.columns,1):ws.column_dimensions[get_column_letter(i)].width=min(62,max(14,max(len(str(c.value or '')) for c in col)+2))
@@ -32,15 +33,17 @@ def save(wb,path):
 
 def stage_results(r):
  from core import overall
- stages=['Ethernet','System','LTE / SIM','Initial Power','PSE Output','Battery Enable','Door Switch','Battery Inspection','Battery Shutdown','AC to RMDU','Final Shipping']
+ from engine import STAGE_NAMES
+ legacy=['Ethernet','System','LTE / SIM','Initial Power','PSE Output','Battery Enable','Door Switch','Battery Inspection','Battery Shutdown','AC to RMDU','Final Shipping']
+ stages=STAGE_NAMES if tuple(map(int,r['version'].split('.'))) >= (1,0,6) else legacy
  out={}
  for s in stages:
-  rows=[x for x in r['rows'] if x['stage']==s];out[s]=('RECORD' if rows and all(x['result']=='RECORD' for x in rows) else overall(rows))
+  rows=[x for x in r['rows'] if x['stage']==s];out[s]=('SKIP' if not rows or all(x['result']=='SKIP' for x in rows) else 'RECORD' if all(x['result']=='RECORD' for x in rows) else overall(rows))
  return out
 
 def summary_data(r):
  m=r['meta'];s=r['summary'];d={'Test ID':r['id'],'Test Time':r['time'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'PO':m.get('po',''),'MO':m.get('mo',''),'BOM':m.get('bom',''),'Customer':m.get('customer',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'SIM Card':s.get('SIM Card','')}
- d.update(stage_results(r));d['Overall Result']=r['overall'];d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));return d
+ d.update(stage_results(r));d['Overall Result']=r['overall'];d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual']+' (expected '+x['expected']+')' for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));d.update({k+' Count':v for k,v in result_counts(r['rows']).items()});d['Skip Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result']=='SKIP');return d
 
 def detail_rows(r):
  return [[s['stage'],s['name'],s['time'],k,v] for s in r['snapshots'] for k,v in s['data'].items()]
@@ -57,7 +60,7 @@ def rebuild_master(root):
   if r['id'] in ids:continue
   ids.add(r['id']);data.append(summary_data(r))
  if not data:return
- w=Workbook();keys=list(data[0]);sheet(w,'All Tests',keys,[[d.get(k,'') for k in keys] for d in data]);save(w,Path(root)/'FQC_Master_Record.xlsx')
+ w=Workbook();keys=list(dict.fromkeys(k for d in data for k in d));sheet(w,'All Tests',keys,[[d.get(k,'') for k in keys] for d in data]);save(w,Path(root)/'FQC_Master_Record.xlsx')
 
 def persist(root,r):
  root=Path(root);r['id']=uuid.uuid4().hex;r['time']=dt.datetime.now().astimezone().isoformat(timespec='seconds');sn=re.sub('[^A-Za-z0-9_-]','_',r['meta']['sn'])[:32];directory=root/(sn+'_'+dt.datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+r['id'][:8]);directory.mkdir(parents=True)

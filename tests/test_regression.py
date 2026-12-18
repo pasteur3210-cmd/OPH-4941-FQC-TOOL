@@ -59,21 +59,28 @@ class Fake:
   self.system_calls+=1;d=parse_system(raw('system'));d['Serial Number']=self.change.get('sn',SN);return d
  def check_maps(self):pass
  def mps(self):
-  names=['initial','initial','enabled','shutdown','rmdu'];name=names[min(self.stage,4)];d=mp(name)
+  names=['initial','initial','enabled','solar_removed','ac_removed','shutdown'];name=names[self.stage];d=mp('enabled' if self.stage in (3,4) else 'shutdown' if self.stage==5 else name)
+  if self.stage>=3:d['Solar Panel Power']='NO'
+  if self.stage>=4:d['Adapter Power']='NO'
+  if self.stage>=4:d['Adapter Efuse A(1)']='NO';d['RMDU Efuse R(1)']='YES'
   if not self.actual and self.stage==1:
    for k in MPS[16:20]:d[k]='35'
   d.update(self.change.get(name,{}));return d
  def battery(self):
-  if self.stage>=3:d=bt('battery_off');d.update(self.change.get('battery_off',{}));return d
+  if self.stage>=5:d=bt('battery_off');d.update(self.change.get('battery_off',{}));return d
   self.bcalls+=1;d=bt('door_open' if self.bcalls==1 else 'door_closed');
   if not self.actual:d['SOC']='47%'
   d.update(self.change.get('battery_on',{}));return d
- def shutdown(self,sn,mm):self.post+=1;self.stage=3;return 302
+ def shutdown(self,sn,mm):
+  d=self.mps()
+  if any(d[k]!='YES' for k in ('RMDU Power','Battery Power')):raise DataError('Shutdown blocked')
+  self.post+=1;self.stage=5;return 302
  def notify(self,k,v):
   if k=='stage':
    if v=='PSE Output':self.stage=1
    elif v=='Battery Enable':self.stage=2
-   elif v=='AC to RMDU':self.stage=4
+   elif v=='Solar Removal':self.stage=3
+   elif v=='AC Removal':self.stage=4
 
 def run(f=None,settings=None,prompt=lambda _:None):
  f=f or Fake();waits=[];e=Engine(f,dict(META),settings or DEFAULTS,lambda _:NET,prompt,f.notify,waits.append);r=e.run();return r,f,waits
@@ -82,16 +89,22 @@ def test_full_pass():
  r,f,w=run();assert r['overall']=='PASS';assert f.post==1;assert w==[10];assert r['summary']['Battery SOC']=='47%';assert r['summary']['Battery SN']=='SIB4801526E1400';assert not any(x['result']=='FAIL' for x in r['rows']);assert len(r['snapshots'])>=10
 
 def test_actual_fixture_fail():
- r,f,w=run(Fake(actual=True));assert r['overall']=='FAIL';assert f.post==1;assert r['summary']['Battery SOC']=='100%';assert any(x['item']=='SOC' and x['result']=='FAIL' for x in r['rows']);assert not any(x['stage']=='AC to RMDU' and 'Output Power' in x['item'] for x in r['rows'])
+ r,f,w=run(Fake(actual=True));assert r['overall']=='FAIL';assert f.post==1;assert r['summary']['Battery SOC']=='100%';assert any(x['item']=='SOC' and x['result']=='FAIL' for x in r['rows']);assert not any(x['stage']=='AC Removal' and 'Output Power' in x['item'] for x in r['rows'])
 @pytest.mark.parametrize('value,expected',[('29','FAIL'),('30','PASS'),('40','PASS'),('41','FAIL')])
 def test_pse_bounds(value,expected):
  r,_,_=run(Fake(change={'initial':{MPS[16]:value}}));assert next(x['result'] for x in r['rows'] if x['item']==MPS[16])==expected
 
 def test_pse_efuse_fail():
  r,_,_=run(Fake(change={'initial':{MPS[10]:'NO'}}));assert r['overall']=='FAIL'
-@pytest.mark.parametrize('change',[{'shutdown':{'Battery Power':'YES'}},{'battery_off':{'SOC':'47%'}},{'battery_off':{'Pack Voltage':'52500mV'}}])
-def test_shutdown_mismatch(change):
- r,f,_=run(Fake(change=change));assert r['overall']!='PASS';assert f.post==1;assert not any(x['stage']=='AC to RMDU' for x in r['rows'])
+def test_shutdown_mismatch():
+ r,f,_=run(Fake(change={'shutdown':{'Battery Power':'YES'}}));assert r['overall']=='ERROR';assert f.post==1;assert any(x['stage']=='Final Identity' and x['result']=='PASS' for x in r['rows']);assert any(x['item']=='Battery OFF verification' and x['result']=='FAIL' for x in r['rows'])
+@pytest.mark.parametrize('change',[{'SOC':'47%'},{'Pack Voltage':'52500mV'}])
+def test_stale_battery_page_ignored(change):
+ class Later(Fake):
+  def battery(self):
+   assert not self.post,'No Battery Status reads after shutdown'
+   return super().battery()
+ r,f,_=run(Later(change={'battery_off':change}));assert r['overall']=='PASS';assert f.post==1
 def test_identity_mismatch():
  r,f,_=run(Fake(change={'sn':'OTHER0000000001'}));assert r['overall']=='ERROR';assert f.post==0
 
@@ -154,7 +167,7 @@ def test_shutdown_form_missing_token(monkeypatch):
  c=WebClient('192.168.1.1','test','secret');monkeypatch.setattr(c,'system',lambda:dict(parse_system(raw('system')),**{'Serial Number':SN}));monkeypatch.setattr(c,'mps',lambda:mp('enabled'));monkeypatch.setattr(c,'get',lambda _:raw('battery_page').replace('name="csrftoken"','name="other"'));monkeypatch.setattr(c.session,'post',lambda *a,**k:pytest.fail('Must not POST'))
  with pytest.raises(DataError):c.shutdown(SN,MAC)
 def test_shutdown_unsafe_power(monkeypatch):
- c=WebClient('192.168.1.1','test','secret');monkeypatch.setattr(c,'system',lambda:dict(parse_system(raw('system')),**{'Serial Number':SN}));monkeypatch.setattr(c,'mps',lambda:dict(mp('enabled'),**{'Adapter Power':'NO'}));monkeypatch.setattr(c.session,'post',lambda *a,**k:pytest.fail('Must not POST'))
+ c=WebClient('192.168.1.1','test','secret');monkeypatch.setattr(c,'system',lambda:dict(parse_system(raw('system')),**{'Serial Number':SN}));monkeypatch.setattr(c,'mps',lambda:dict(mp('enabled'),**{'RMDU Power':'NO'}));monkeypatch.setattr(c.session,'post',lambda *a,**k:pytest.fail('Must not POST'))
  with pytest.raises(DataError):c.shutdown(SN,MAC)
 def test_shutdown_timeout_no_retry(monkeypatch):
  import requests
@@ -164,14 +177,14 @@ def test_shutdown_timeout_no_retry(monkeypatch):
  with pytest.raises(requests.Timeout):c.shutdown(SN,MAC)
  assert len(calls)==1
 
-def test_final_battery_state_mismatch():
+@pytest.mark.parametrize('field,value',[('Serial Number','OTHER0000000001'),('MAC Address','3872c0112234')])
+def test_final_identity_mismatch(field,value):
  class Later(Fake):
-  def battery(self):
-   d=super().battery()
-   if self.stage>=4:d['SOC']='47%'
+  def system(self):
+   d=super().system()
+   if self.post:d[field]=value
    return d
- r,f,_=run(Later());assert r['overall']=='FAIL';assert any(x['stage']=='Final Shipping' and x['result']=='FAIL' for x in r['rows'])
-
+ r,f,_=run(Later());assert r['overall']=='FAIL';assert any(x['stage']=='Final Identity' and x['result']=='FAIL' for x in r['rows'])
 def test_repair_pending(tmp_path,monkeypatch):
  import records
  original=records.rebuild_master
@@ -207,11 +220,11 @@ def test_early_ack_battery_recheck_success():
 def test_battery_still_off_after_recheck_blocks_control():
  f=BatteryNotReady();prompts=[]
  r,_,w=run(f,prompt=lambda p:prompts.append(p['button']))
- assert r['overall']=='ERROR' and f.post==0 and w==[1]*20
+ assert r['overall']=='FAIL' and f.post==0 and w==[1]*20
  assert prompts==['CHECK BATTERY ON','RECHECK BATTERY ON']
  assert any(x['item']=='Battery Power' and x['stage']=='Battery Enable' and x['result']=='FAIL' for x in r['rows'])
- assert any(x['item']=='Battery safety' for x in r['rows'])
- assert not any(x['stage']=='Door Switch' for x in r['rows'])
+ assert not any(x['item']=='Battery safety' for x in r['rows'])
+ assert any(x['stage']=='Door Switch' and x['result']=='SKIP' for x in r['rows'])
 
 def test_cancel_at_battery_recheck():
  f=BatteryNotReady()
@@ -220,15 +233,15 @@ def test_cancel_at_battery_recheck():
  r,_,_=run(f,prompt=action)
  assert f.post==0 and r['overall']=='ERROR'
  assert any(x['item']=='Battery safety' for x in r['rows'])
- assert not any(x['stage']=='AC to RMDU' for x in r['rows'])
+ assert any(x['stage']=='AC Removal' and x['result']=='SKIP' for x in r['rows'])
 
 def test_live_poll_feedback_and_manual_actions():
  f=Fake();events=[];prompts=[]
  def notify(k,v):f.notify(k,v);events.append((k,v))
  r=Engine(f,dict(META),DEFAULTS,lambda _:NET,prompts.append,notify,lambda _:None).run()
  assert r['overall']=='PASS'
- assert [x['button'] for x in prompts]==['CHECK BATTERY ON','CHECK DOOR OPEN','CHECK DOOR CLOSED','SHUTDOWN BATTERY','CHECK RMDU SWITCHING']
+ assert [x['button'] for x in prompts]==['CHECK BATTERY ON','CHECK DOOR OPEN','CHECK DOOR CLOSED','CHECK SOLAR REMOVAL','CHECK AC REMOVAL']
  assert any(k=='poll' and 'Battery Power: YES' in v for k,v in events)
  assert any(k=='poll' and 'LID: closed' in v for k,v in events)
- assert any(k=='poll' and 'RMDU Efuse R(1): YES' in v for k,v in events)
+ assert any(k=='poll' and 'Adapter Power: NO' in v for k,v in events)
  assert any(k=='stage' and 'waiting 10 s' in v for k,v in events)
