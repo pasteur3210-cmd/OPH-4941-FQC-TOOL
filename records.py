@@ -43,6 +43,8 @@ def stage_results(r):
 
 def summary_data(r):
  m=r['meta'];s=r['summary'];d={'Test ID':r['id'],'Test Time':r['time'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'PO':m.get('po',''),'MO':m.get('mo',''),'BOM':m.get('bom',''),'Customer':m.get('customer',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'SIM Card':s.get('SIM Card','')}
+ if tuple(map(int,r['version'].split('.'))) >= (1,0,10):
+  d.update({'SN Start':m.get('sn_start',''),'SN End':m.get('sn_end',''),'MAC Start':m.get('mac_start',''),'MAC End':m.get('mac_end','')})
  d.update(stage_results(r));d['Overall Result']=r['overall'];d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual']+' (expected '+x['expected']+')' for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));d.update({k+' Count':v for k,v in result_counts(r['rows']).items()});d['Skip Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result']=='SKIP');return d
 
 def detail_rows(r):

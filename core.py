@@ -3,8 +3,8 @@ import re, json, math, os, ipaddress, tempfile
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from bs4 import BeautifulSoup
-VERSION='1.0.8'
-DEFAULTS=dict(soc_min=45,soc_max=50,soh=100,pack_min=39000,pack_max=54150,cell_min=2500,cell_max=3650,pse_min=30,pse_max=40,shutdown_wait=10,operator_wait=120,check_outage=False,check_rmdu_pse=False)
+VERSION='1.0.10'
+DEFAULTS=dict(soc_min=40,soc_max=50,soh=100,pack_min=39000,pack_max=54150,cell_min=2500,cell_max=3650,pse_min=30,pse_max=40,shutdown_wait=10,operator_wait=120,check_outage=False,check_rmdu_pse=False)
 MPS_IDS='adapter_power_good rmdu_power_good solar_power_good battery_power_good adapter_efuse1 rmdu_efuse1 battery_efuse adapter_efuse2 rmdu_efuse solar_charge_efuse pse1_efuse pse2_efuse pse3_efuse pse4_efuse mppt_current mppt_voltage pse1_power pse2_power pse3_power pse4_power ac_power_detect'.split()
 BAT_IDS=['master_lid']+['battery_'+x for x in 'bmsid hwversion swversion cyclecount soc soh packvoltage packcurrent mincellvoltage maxcellvoltage mincelltemperature maxcelltemperature charging_status'.split()]
 MPS=['Adapter Power','RMDU Power','Solar Panel Power','Battery Power','Adapter Efuse A(1)','RMDU Efuse R(1)','Battery Efuse B(1)','Adapter Efuse A(2)','RMDU Efuse R(2)','Solar Charge Efuse S(2)','PSE1 Efuse','PSE2 Efuse','PSE3 Efuse','PSE4 Efuse','MPPT Current (mA)','MPPT Voltage (mV)','PSE1 Output Power (W)','PSE2 Output Power (W)','PSE3 Output Power (W)','PSE4 Output Power (W)','Adapter Outage Detected']
@@ -39,6 +39,23 @@ def valid_sn(s):return bool(re.fullmatch(r'[A-Za-z0-9]{15}',s) and re.search('[A
 def mac(s):
  if not re.fullmatch(r'(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}|[0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})',s):raise DataError('Invalid MAC')
  return re.sub('[:-]','',s).upper()
+
+RANGE_KEYS=('sn_start','sn_end','mac_start','mac_end')
+def validate_ranges(meta):
+ """Inclusive fixed-width ASCII alphanumeric SN and numeric hexadecimal MAC."""
+ r={k:str(meta.get(k,'')).strip() for k in RANGE_KEYS}
+ if not any(r.values()) and meta.get('engineering_sample'):return r
+ if not all(r.values()):raise DataError('Enter all four SN/MAC range fields in Production Data')
+ if not all(valid_sn(r[k]) for k in RANGE_KEYS[:2]):raise DataError('SN range endpoints must be 15 ASCII alphanumeric characters')
+ for k in RANGE_KEYS[:2]:r[k]=r[k].upper()
+ for k in RANGE_KEYS[2:]:r[k]=mac(r[k])
+ if r['sn_start']>r['sn_end'] or int(r['mac_start'],16)>int(r['mac_end'],16):raise DataError('Range start must not exceed end')
+ return r
+
+def sn_in_range(sn,r):
+ return valid_sn(sn) and r['sn_start']<=sn.upper()<=r['sn_end']
+def mac_in_range(value,r):
+ return int(r['mac_start'],16)<=int(mac(value),16)<=int(r['mac_end'],16)
 
 def number(s,unit=''):
  m=re.fullmatch(r'([+-]?\d+(?:\.\d+)?)\s*'+re.escape(unit),s.strip())

@@ -15,6 +15,7 @@ STAGE_LABEL={'AC Removal':'AC Removal / BMSID'}
 MAIN_KEYS=('po','sn','mac','ip')
 FIELDS=[('Operator','operator',''),('PO','po',''),('DUT IP','ip','192.168.1.1'),('Approved FW','FW',''),('Username','user','admin'),('Password','password','admin'),('Scan SN (15 chars)','sn',''),('Scan MAC','mac','')]
 PRODUCTION_KEYS=('operator','FW','user','password')
+FIELDS += [(label,key,'') for label,key in zip(('SN Start','SN End','MAC Start','MAC End'),RANGE_KEYS)]
 
 def read_production_txt(path):
  c=configparser.ConfigParser(interpolation=None);c.read(path,encoding='utf-8-sig');g=c['GENERAL'];d=c['DEVICE']
@@ -22,6 +23,8 @@ def read_production_txt(path):
  data={'po':g['CUSTOMER_PO'].strip(),'ip':d['DUT_IP'].strip(),'FW':d['APPROVED_FW'].strip()}
  if not all(data.values()):raise ValueError()
  ipaddress.IPv4Address(data['ip'])
+ # Old TXT files explicitly clear range inputs rather than inheriting a previous lot.
+ data.update(validate_ranges(dict({k:c.get('RANGE',k,fallback='') for k in RANGE_KEYS},engineering_sample=True)))
  return data
 
 def stage_completed(rows):
@@ -39,7 +42,8 @@ def flow_state(stage,rows,active,finished):
   actual=' / '.join(d.get(k,'-') for k in MPS[16:20])+' W'
  elif stage=='Battery Inspection':actual='SOC '+d.get('SOC','-')+' / SOH '+d.get('SOH','-')
  elif stage=='AC Removal':actual='Adapter Power: '+d.get('Adapter Power','-')+' / BMSID: '+d.get('BMSID data availability','-')
- elif stage=='System':actual='SN / MAC / FW matched'
+ elif stage=='System':actual='SN / MAC / FW matched; ranges checked'
+ elif stage=='Battery Shutdown':actual='Battery OFF: '+d.get('Battery OFF verification','-')+' / PSE '+ '/'.join(d.get(k,'-') for k in MPS[10:14])
  elif stage=='Final Identity':actual='SN / MAC matched'
  elif stage=='Initial Power':actual='AC / RMDU / Solar ON; Battery OFF'
  elif stage=='Battery Enable':actual='Battery Power: '+d.get('Battery Power','-')
@@ -63,7 +67,7 @@ def battery_display(rows):
 class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry('1240x800');root.minsize(800,590)
-  self.events=queue.Queue();self.cancel=threading.Event();self.answer=threading.Event();self.running=False;self.prompt_pending=False;self.entries=[];self.settings_path=ROOT/'config/fqc_settings.json';self.settings_error='';self.last_dir=None
+  self.events=queue.Queue();self.cancel=threading.Event();self.answer=threading.Event();self.running=False;self.prompt_pending=False;self.prompt_token=None;self.live_token=None;self.ack_token=None;self.action_lock=threading.Lock();self.enter_down=False;self.enter_release_id=None;self.entries=[];self.settings_path=ROOT/'config/fqc_settings.json';self.settings_error='';self.last_dir=None
   try:self.settings=load_settings(self.settings_path)
   except Exception:self.settings=dict(DEFAULTS);self.settings_error='Settings file invalid. Review and save defaults before testing.'
   self.diag=GuiDiagnostics(ROOT/'records/GUI_Diagnostics');self.diag.start();root.protocol('WM_DELETE_WINDOW',self.close)
@@ -79,9 +83,11 @@ class App:
   for i,key in enumerate(MAIN_KEYS):self.field_entries[key]=field(top,key,0,i)
   self.field_entries['sn'].bind('<Return>',lambda _:self.field_entries['mac'].focus_set());self.field_entries['mac'].bind('<Return>',lambda _:self.start())
   ttk.Label(self.prod,text='Production Data / Test Setup',font=('Arial',16,'bold')).pack(anchor='w',pady=(0,8))
-  ttk.Label(self.prod,text='Enter operator and approved firmware. PO is entered only on the FQC Test page.',wraplength=680,justify='left').pack(anchor='w',pady=(0,6))
+  ttk.Label(self.prod,text='Enter operator, approved firmware and production SN/MAC range. PO is entered only on the FQC Test page.',wraplength=680,justify='left').pack(anchor='w',pady=(0,6))
   lot=ttk.LabelFrame(self.prod,text='Operator / Approved FW / Login',padding=8);lot.pack(fill='x')
   for i,key in enumerate(PRODUCTION_KEYS):field(lot,key,i//2,i%2)
+  ranges=ttk.LabelFrame(self.prod,text='SN / MAC Range (inclusive)',padding=8);ranges.pack(fill='x',pady=(8,0))
+  for i,key in enumerate(RANGE_KEYS):field(ranges,key,i//2,i%2)
   self.direct=tk.BooleanVar();self.sample=tk.BooleanVar(value=False)
   setup=ttk.LabelFrame(self.prod,text='Required Fixture Confirmation',padding=8);setup.pack(fill='x',pady=8)
   ttk.Label(setup,text='Direct PC-to-DUT Ethernet. AC, RMDU and Solar connected. Four approved loads. Battery initially OFF.',wraplength=680,justify='left').pack(anchor='w')
@@ -131,6 +137,10 @@ class App:
   self.action_row=tk.Frame(self.action_panel,bg='#e6eef8');self.action_row.pack(side='bottom',fill='x',padx=7,pady=(2,6),before=inst_frame)
   self.banner=tk.Label(self.action_row,textvariable=self.status,anchor='w',justify='left',wraplength=245,bg='#e6eef8',fg='#193f69',font=('Arial',9));self.banner.pack(fill='x')
   self.cont=ttk.Button(self.action_row,text='WAITING FOR TEST',style='Action.TButton',command=self.continue_test,state='disabled');self.cont.pack(fill='x',pady=(3,0))
+  self.cont.bind('<KeyPress-Return>',self.enter_press);self.cont.bind('<KeyPress-KP_Enter>',self.enter_press)
+  root.bind('<KeyPress-Return>',self.enter_press);root.bind('<KeyPress-KP_Enter>',self.enter_press)
+  root.bind('<KeyRelease-Return>',self.enter_release);root.bind('<KeyRelease-KP_Enter>',self.enter_release)
+  root.bind('<FocusOut>',lambda e:self.enter_release(e) if e.widget==root else None)
   result_panel=ttk.LabelFrame(right,text='RESULT / RELEASE',padding=7);result_panel.grid(row=2,column=0,sticky='ew',pady=(6,0))
   self.result_text=tk.StringVar(value='NOT STARTED');self.result_label=tk.Label(result_panel,textvariable=self.result_text,font=('Arial',17,'bold'),fg='#526477',anchor='w');self.result_label.pack(fill='x')
   self.release_text=tk.StringVar(value='Release: NOT TESTED');self.release_label=tk.Label(result_panel,textvariable=self.release_text,font=('Arial',10,'bold'),fg='#526477',anchor='w',justify='left',wraplength=248);self.release_label.pack(fill='x')
@@ -148,12 +158,13 @@ class App:
   body.bind('<Configure>',resize_action)
   self.reset_flow()
   self.cfgvars={};self.cfgwidgets=[]
-  labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH required (%)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator reminder (seconds)','check_outage':'Require initial Adapter Outage status (optional)','check_rmdu_pse':'Legacy RMDU PSE option (not used in V1.0.6)'}
+  labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH minimum (>= %)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator reminder (seconds)','check_outage':'Require initial Adapter Outage status (optional)','check_rmdu_pse':'Legacy option (RMDU PSE check is now mandatory)'}
   for i,(k,v) in enumerate(self.settings.items()):
    self.cfgvars[k]=tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=str(v));row=i//2;col=(i%2)*2
    if isinstance(v,bool):w=ttk.Checkbutton(self.cfg,text=labels[k],variable=self.cfgvars[k]);w.grid(row=row,column=col,columnspan=2,sticky='w',pady=8)
    else:
     ttk.Label(self.cfg,text=labels[k]).grid(row=row,column=col,sticky='w',padx=5,pady=8);w=ttk.Entry(self.cfg,textvariable=self.cfgvars[k],width=12);w.grid(row=row,column=col+1,padx=5)
+   if k=='check_rmdu_pse':w.grid_remove()
    self.cfgwidgets.append(w)
   self.cfgwidgets.extend([ttk.Button(self.cfg,text='Save Settings',command=self.save_settings),ttk.Button(self.cfg,text='Restore Default',command=self.restore)])
   self.cfgwidgets[-2].grid(row=10,column=0,pady=15);self.cfgwidgets[-1].grid(row=10,column=1,pady=15)
@@ -197,6 +208,8 @@ class App:
    if not values['sn'] or not values['mac']:raise DataError('Scan or enter both SN and MAC on the FQC Test page.')
    values['engineering_sample']=self.sample.get()
    if not valid_sn(values['sn']) and not (values['engineering_sample'] and re.fullmatch(r'[A-Za-z0-9]{1,32}',values['sn'])):raise DataError('SN must be 15 ASCII alphanumeric characters including letters and digits.')
+   try:values.update(validate_ranges(values))
+   except DataError:self.nb.select(self.prod);raise
    values['mac']=mac(values['mac']);client=WebClient(values['ip'],user,password)
    # Reject known identity collisions across test history, but allow same SN/MAC retest.
    for p in (ROOT/'records').glob('*/result.json'):
@@ -204,18 +217,21 @@ class App:
     if a!=b:raise DataError('Historical SN / MAC collision')
   except Exception as e:messagebox.showerror(APP,str(e) if isinstance(e,DataError) else 'Invalid setup or record history');return
   self.running=True;self.prompt_pending=False;self.cancel.clear();self.answer.clear();self.reset_flow();self.result_text.set('RUNNING');self.result_label.configure(fg='#145486');self.release_text.set('Release: HOLD');self.release_label.configure(fg='#85550b');self.lock(True);self.nb.select(self.test);self.stage_text.set('STARTING | 0 / 12');self.progress['value']=0;self.set_action('AUTOMATIC CHECK','Starting inspection. Keep all approved fixture connections unchanged.','Starting inspection...', 'blue');self.cont.configure(text='AUTOMATIC CHECK');settings=dict(self.settings)
-  def notify(k,v):self.events.put((k,v))
+  def notify(k,v):
+   if k=='action_end':
+    with self.action_lock:
+     if self.live_token==v:self.live_token=None;self.ack_token=None
+   self.events.put((k,v))
   def prompt(text):
-   self.answer.clear();notify('prompt',text)
-   if not self.answer.wait(settings['operator_wait']):
-    notify('reminder',dict(text,seconds=settings['operator_wait']))
-    self.answer.wait()
-   if self.cancel.is_set():raise Abort('Operator stopped')
+   with self.action_lock:self.live_token=text['token'];self.ack_token=None
+   notify('prompt',text)
+  def ack(token):
+   with self.action_lock:return self.live_token==token and self.ack_token==token
   def wait(seconds):
    if self.cancel.wait(seconds):raise Abort('Operator stopped')
   def worker():
    try:
-    r=Engine(client,values,settings,ethernet,prompt,notify,wait,self.cancel.is_set).run();path=persist(ROOT/'records',r);notify('done',(r['overall'],str(path),r['rows']))
+    r=Engine(client,values,settings,ethernet,prompt,notify,wait,self.cancel.is_set,ack).run();path=persist(ROOT/'records',r);notify('done',(r['overall'],str(path),r['rows']))
    except Exception as e:notify('done',('ERROR','Record / runtime error: '+type(e).__name__,[]))
    finally:client.close()
   threading.Thread(target=worker,daemon=True).start()
@@ -226,9 +242,23 @@ class App:
   bg,fg={'blue':('#e6eef8','#193f69'),'amber':('#fff1cf','#74450b'),'green':('#dff1e5','#17643b'),'red':('#fce5e5','#a12626')}[color]
   self.action_title.set(title);self.action_text.set(text);self.status.set(status);self.action_panel.configure(bg=bg,highlightbackground=fg);self.action_row.configure(bg=bg)
   for w in (self.action_heading,self.instruction,self.banner):w.configure(bg=bg,fg=fg)
+ def enter_press(self,_=None):
+  if not self.running:return
+  if self.enter_release_id is not None:
+   self.root.after_cancel(self.enter_release_id);self.enter_release_id=None
+  if not self.enter_down:
+   self.enter_down=True;self.continue_test()
+  return 'break'
+ def enter_release(self,_=None):
+  if self.enter_release_id is not None:self.root.after_cancel(self.enter_release_id)
+  def released():self.enter_down=False;self.enter_release_id=None
+  self.enter_release_id=self.root.after(200,released)
  def continue_test(self):
   if self.prompt_pending and self.running and not self.cancel.is_set():
-   self.diag.log('OPERATOR_ACK',button=self.cont.cget('text'));self.prompt_pending=False;self.cont.configure(state='disabled',text='CHECKING DUT...');self.action_title.set('CHECKING DUT - KEEP CURRENT STATE');self.status.set('Reading Web status. Please wait...');self.update_flow();self.answer.set()
+   with self.action_lock:
+    if self.prompt_token!=self.live_token or self.live_token is None:return
+    self.ack_token=self.live_token
+   self.diag.log('OPERATOR_ACK',button=self.cont.cget('text'),token=self.prompt_token);self.prompt_pending=False;self.cont.configure(state='disabled',text='CHECKING DUT...');self.action_title.set('CHECKING DUT - KEEP CURRENT STATE');self.status.set('Reading Web status. Please wait...');self.update_flow()
  def stop(self):
   if self.running:self.cancel.set();self.answer.set();self.prompt_pending=False;self.cont.configure(state='disabled',text='STOPPING');self.set_action('STOPPING','Keep external power connected. Verify Battery OFF with an engineer if required.','Stopping test...', 'red')
  def refresh_instruction(self):
@@ -263,6 +293,7 @@ class App:
   for stage,_ in STAGES:
    records=[r for r in self.rows if r['stage']==stage]
    status,actual=flow_state(stage,records,self.active_stage,self.finished)
+   if stage==self.active_stage and self.prompt_pending and not self.finished:status,actual='WAIT','Auto detecting / awaiting physical action'
    values=self.flow.item(stage,'values');self.flow.item(stage,values=(values[0],STAGE_LABEL.get(stage,stage),status,actual),tags=(status,))
    if stage_completed(records) and (self.finished or stage!=self.active_stage):done+=1
   self.progress['value']=done
@@ -283,11 +314,17 @@ class App:
       self.set_action('AUTOMATIC CHECK',dict(STAGES)[v],'Reading DUT...', 'blue');self.cont.configure(state='disabled',text='AUTOMATIC CHECK')
      else:self.set_action('AUTOMATIC CHECK',v,'Keep remaining power connected. Please wait...', 'blue')
     elif k=='prompt' and not self.cancel.is_set():
-     self.nb.select(self.test);self.prompt_pending=True;self.set_action('OPERATOR ACTION REQUIRED',v['text'],'Perform action, then confirm.', 'amber');self.cont.configure(state='normal',text=v['button']);self.diag.log('PROMPT_SHOWN',stage=v['stage'],button=v['button'])
-     if self.active_stage and self.flow.item(self.active_stage,'tags')==('RUNNING',):
-      vals=self.flow.item(self.active_stage,'values');self.flow.item(self.active_stage,values=(vals[0],vals[1],'WAIT',vals[3]),tags=('WAIT',))
-    elif k=='reminder' and not self.cancel.is_set() and self.prompt_pending and self.cont.cget('text')==v['button']:
-     self.status.set(f"Still waiting ({v['seconds']} s). Complete action and confirm; STOP to cancel.")
+     with self.action_lock:live=self.live_token==v['token']
+     if not live:continue
+     self.nb.select(self.test);self.prompt_pending=True;self.prompt_token=v['token'];self.set_action('AUTO DETECTING',v['text'],'Perform action; ENTER to check.', 'amber');self.cont.configure(state='normal',text=v['button']);self.cont.focus_set();self.diag.log('PROMPT_SHOWN',stage=v['stage'],button=v['button'],token=v['token'])
+     self.update_flow()
+    elif k=='action_end':
+     if self.prompt_token==v:
+      self.prompt_pending=False;self.prompt_token=None;self.cont.configure(state='disabled',text='AUTOMATIC CHECK')
+    elif k=='action_check' and not self.cancel.is_set():
+     if self.prompt_token==v:self.prompt_pending=False;self.cont.configure(state='disabled',text='CHECKING DUT...')
+    elif k=='reminder' and not self.cancel.is_set() and self.prompt_pending and self.prompt_token==v['token']:
+     self.status.set(f"Still waiting ({v['seconds']} s). ENTER to check.")
      self.diag.log('OPERATOR_WAIT_REMINDER',stage=v['stage'],button=v['button'],seconds=v['seconds'])
     elif k=='poll' and not self.cancel.is_set():self.status.set(v)
     elif k=='done':
@@ -318,6 +355,8 @@ class App:
   else:messagebox.showinfo(APP,str(p))
  def close(self):
   if self.running:messagebox.showwarning(APP,'Stop and wait for records before closing.');return
-  self.root.after_cancel(self.drain_id);self.diag.shutdown();self.root.destroy()
+  self.root.after_cancel(self.drain_id);
+  if self.enter_release_id is not None:self.root.after_cancel(self.enter_release_id)
+  self.diag.shutdown();self.root.destroy()
 if __name__=='__main__':
  root=tk.Tk();App(root);root.mainloop()

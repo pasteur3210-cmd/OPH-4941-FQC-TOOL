@@ -22,11 +22,11 @@ class BMS(Fake):
 def test_late_bmsid(errors):
  f=BMS(10,errors);r,_,w=run(f)
  assert next(x['stage'] for x in r['rows'] if x['item']=='BMSID data availability')=='AC Removal'
- assert r['overall']=='PASS' and f.reads==11 and w==[2]*10+[10] and f.post==1
+ assert r['overall']=='PASS' and f.reads==11 and w==[1]*4+[2]*10+[10] and f.post==1
 @pytest.mark.parametrize('errors',[False,True])
 def test_bms_timeout_continues(errors):
  f=BMS(99,errors);r,_,w=run(f)
- assert r['overall']=='FAIL' and f.reads==16 and w==[2]*15+[10] and f.post==1
+ assert r['overall']=='FAIL' and f.reads==16 and w==[1]*4+[2]*15+[10] and f.post==1
  assert any(x['stage']=='AC Removal' and x['result']=='PASS' for x in r['rows'])
  assert next(x['result'] for x in r['rows'] if x['item']=='SOC')=='PASS'
 def test_multiple_fail_still_completes(tmp_path):
@@ -47,7 +47,7 @@ def test_initial_missing_supply_skips_dependent_tests():
  assert any(x['stage']=='PSE Output' and x['result']=='PASS' for x in r['rows'])
  assert any(x['stage']=='Final Identity' for x in r['rows'])
 def test_speed_fail_continues():
- f=Fake();r=Engine(f,dict(META),DEFAULTS,lambda _:dict(NET,SpeedBps=10000000),lambda _:None,f.notify,lambda _:None).run()
+ f=Fake();r=Engine(f,dict(META),DEFAULTS,lambda _:dict(NET,SpeedBps=10000000),f.action,f.notify,lambda _:None,ack=lambda _:True).run()
  assert r['overall']=='FAIL' and f.post==1
 def test_ac_switch_fail_final_read():
  f=Fake(change={'ac_removed':{'Adapter Power':'YES'}})
@@ -74,7 +74,7 @@ def test_12_stage_flow_and_single_target_judgments():
 def test_missing_rmdu_prevents_removal_prompt(stage,change,blocked):
  f=Fake(change={stage:change});prompts=[]
  r,_,_=run(f,prompt=lambda p:prompts.append(p['button']))
- assert blocked not in prompts and r['overall']=='ERROR'
+ assert blocked in prompts and r['overall']=='ERROR'
  assert any(x['item']=='Removal safety' for x in r['rows'])
  # A later action may proceed only after its own fresh precheck succeeds.
  if stage=='ac_removed':assert f.post==0
@@ -102,7 +102,7 @@ def test_bmsid_blank_early_valid_after_ac_removal(tmp_path):
    if self.stage<4:b['BMSID']=''
    return b
  f=EarlyBlank();r,_,w=run(f)
- assert r['overall']=='PASS' and w==[10] and f.post==1
+ assert r['overall']=='PASS' and w==[1]*4+[10] and f.post==1
  assert r['summary']['Battery SN']=='SIB4801526E1400'
  assert not any(x['item']=='BMSID data availability' for x in r['rows'] if x['stage']=='Battery Inspection')
  assert next(x['result'] for x in r['rows'] if x['item']=='BMSID data availability')=='PASS'

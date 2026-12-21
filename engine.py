@@ -7,9 +7,10 @@ from web_client import net_eval
 STAGE_NAMES=['Ethernet','System','LTE / SIM','Initial Power','PSE Output','Battery Enable','Door Switch','Battery Inspection','Solar Removal','AC Removal','Battery Shutdown','Final Identity']
 
 def now():return dt.datetime.now().astimezone().isoformat(timespec='seconds')
+class RangeRejected(Exception):pass
 class Engine:
- def __init__(self,client,meta,settings,network,prompt,notify=lambda *a:None,wait=time.sleep,stopped=lambda:False):
-  self.c=client; self.meta=meta;self.s=validate_settings(settings);self.network=network;self.prompt=prompt;self.notify=notify;self.wait=wait;self.stopped=stopped;self.rows=[];self.snapshots=[];self.summary={};self.phase='Setup';self.enabled=False
+ def __init__(self,client,meta,settings,network,prompt,notify=lambda *a:None,wait=time.sleep,stopped=lambda:False,ack=lambda _:False):
+  self.c=client; self.meta=meta;self.s=validate_settings(settings);self.network=network;self.prompt=prompt;self.notify=notify;self.wait=wait;self.stopped=stopped;self.rows=[];self.snapshots=[];self.summary={};self.phase='Setup';self.enabled=False;self.ack=ack;self.action_id=0
  def check_stop(self):
   if self.stopped():raise Abort('Operator stopped test')
  def row(self,item,expected,actual,result):
@@ -19,10 +20,50 @@ class Engine:
   self.snapshots.append(dict(stage=self.phase,name=name,time=now(),data=dict(d)))
   return d
  def step(self,name):self.check_stop();self.phase=name;self.notify('stage',name)
- def prompt_user(self,text,button):
-  self.check_stop();instruction={'stage':self.phase,'text':text,'button':button}
-  self.capture('Operator instruction',instruction);self.prompt(instruction);self.check_stop()
-  self.capture('Operator acknowledged',{'button':button})
+ def action(self,text,button,fn,field,target,baseline,guard=lambda d:True):
+  # Only a fresh non-target -> target transition with two consecutive reads passes.
+  # An explicit confirmation causes an immediate fresh read; it never asserts PASS.
+  self.check_stop();self.action_id+=1
+  token=self.action_id
+  instruction={'stage':self.phase,'text':text,'button':button,'token':token,'field':field,'target':target}
+  self.capture('Operator instruction',instruction);self.prompt(instruction)
+  count=0;elapsed=0;errors=0;streak=0;last=None;armed=baseline is not None and baseline!=target;manual=False
+  try:
+   while True:
+    self.check_stop()
+    if not manual and self.ack(token):
+     manual=True;self.capture('Operator acknowledged',{'button':button,'token':token});self.notify('action_check',token)
+    count+=1
+    try:d=fn()
+    except (DataError,RequestException) as e:
+     errors+=1;streak=0;self.capture('Action read error',{'attempt':count,'error':str(e) if isinstance(e,DataError) else type(e).__name__})
+     self.check_stop()
+     if errors>=3:raise DataError('Live action status unavailable after 3 consecutive reads')
+     self.notify('poll','Web status unavailable; retrying (no automatic PASS)')
+    else:
+     self.check_stop();errors=0
+     if not guard(d):raise DataError('Action safety: required supply lost; keep remaining power connected')
+     value=d[field].lower() if field=='LID' else d[field]
+     if value!=target:armed=True;streak=0
+     elif armed:streak+=1
+     if count==1 or value!=last or streak==2 or manual or count%60==0:
+      self.capture('Action sample',dict(d,attempt=count,transition_armed=armed,stable_reads=streak))
+     last=value
+     suffix=' | Still waiting' if elapsed>=self.s['operator_wait'] else ''
+     self.notify('poll',f'{field}: {value} | Target: {target} | {streak}/2'+suffix+'\nENTER to check')
+     if streak>=2:
+      self.capture('Action completion',{'button':button,'mode':'manual' if manual else 'automatic','result':'PASS'})
+      return d,True
+     if manual and (value!=target or not armed):
+      self.capture('Action completion',{'button':button,'mode':'manual','result':'FAIL','reason':'Target or transition not verified'})
+      return d,False
+    if elapsed==self.s['operator_wait']:self.notify('reminder',dict(instruction,seconds=elapsed))
+    self.wait(1);elapsed+=1
+  finally:self.notify('action_end',token)
+ def action_result(self,item,d,ok,target,field):
+  if d is None:return self.row(item,target,'Current status unavailable','ERROR')
+  actual=d[field].lower() if field=='LID' else d[field]
+  return self.row(item,target,actual if ok or actual!=target else actual+' (transition not verified)','PASS' if ok else 'FAIL')
  def poll(self,fn,condition,fields=(),target=''):
   # 11 reads, up to ten one-second inter-read waits (HTTP latency is additional).
   for i in range(11):
@@ -37,7 +78,7 @@ class Engine:
   for i,e in zip(idx,expected):self.eq(MPS[i],d[MPS[i]],e)
  def battery_rules(self,b):
   s=self.s
-  for k,unit,desc,fn in [('SOC','%',f"{s['soc_min']} <= x < {s['soc_max']} %",lambda x:s['soc_min']<=x<s['soc_max']),('SOH','%',f"= {s['soh']} %",lambda x:x==s['soh']),('Pack Voltage','mV',f"{s['pack_min']} <= x <= {s['pack_max']}",lambda x:s['pack_min']<=x<=s['pack_max']),('Minimum Cell Voltage','mV',f"> {s['cell_min']}",lambda x:x>s['cell_min']),('Maximum Cell Voltage','mV',f"< {s['cell_max']}",lambda x:x<s['cell_max'])]:
+  for k,unit,desc,fn in [('SOC','%',f"{s['soc_min']} <= x < {s['soc_max']} %",lambda x:s['soc_min']<=x<s['soc_max']),('SOH','%',f"{s['soh']} <= x <= 100 %",lambda x:s['soh']<=x<=100),('Pack Voltage','mV',f"{s['pack_min']} <= x <= {s['pack_max']}",lambda x:s['pack_min']<=x<=s['pack_max']),('Minimum Cell Voltage','mV',f"> {s['cell_min']}",lambda x:x>s['cell_min']),('Maximum Cell Voltage','mV',f"< {s['cell_max']}",lambda x:x<s['cell_max'])]:
    self.row(k,desc,b[k],'PASS' if fn(number(b[k],unit)) else 'FAIL')
  def skip(self,stage,reason,item='Stage not tested'):
   self.phase=stage;self.row(item,'Test required',reason,'SKIP')
@@ -86,15 +127,14 @@ class Engine:
     self.row('Removal safety','RMDU and Battery present','RMDU='+pre['RMDU Power']+' / Battery='+pre['Battery Power'],'ERROR')
    self.row(field,'NO','Removal not authorized','SKIP')
    return
-  self.prompt_user(instruction,button)
-  def safe_read():
-   d=self.capture(stage+' MPS sample',self.c.mps())
-   if d['RMDU Power']!='YES' or d['Battery Power']!='YES':
-    raise DataError('Removal safety: RMDU or Battery power lost; keep remaining power connected')
-   return d
-  m=self.read(stage+' readback',lambda:self.poll(safe_read,lambda d:d[field]=='NO',(field,),'NO'))
-  if m is not None:self.eq(field,m[field],'NO')
-  else:self.row(field,'NO','Current status not verified','SKIP')
+  if pre[field]!='YES':
+   self.row(field,'YES → NO',pre[field]+' (already removed before instruction)','FAIL');return
+  try:
+   m,ok=self.action(instruction,button,self.c.mps,field,'NO',pre[field],lambda d:d['RMDU Power']=='YES' and d['Battery Power']=='YES')
+   self.action_result(field,m,ok,'NO',field)
+  except (DataError,RequestException) as e:
+   self.row('Removal safety' if 'safety' in str(e) else stage+' readback','Readable safe state',str(e),'ERROR')
+   self.row(field,'NO','Current status not verified','SKIP')
  def shutdown_phase(self,sn,mm):
   self.step('Battery Shutdown')
   self.check_stop()
@@ -138,15 +178,30 @@ class Engine:
   self.row('Battery OFF verification','MPS Battery Power NO',m['Battery Power'],'PASS' if off else 'FAIL')
   self.enabled=not off
   if m['RMDU Power']!='YES':self.row('Shutdown safety','RMDU Power YES','RMDU Power '+m['RMDU Power'],'ERROR')
+  self.eq('RMDU-only Adapter Power',m['Adapter Power'],'NO')
+  self.eq('RMDU-only Solar Panel Power',m['Solar Panel Power'],'NO')
+  self.eq('RMDU-only RMDU Power',m['RMDU Power'],'YES')
+  if off and m['Adapter Power']==m['Solar Panel Power']=='NO' and m['RMDU Power']=='YES':
+   self.checks(m,range(10,14),['YES','YES','NO','NO'])
+  else:
+   for k in MPS[10:14]:self.row(k,'RMDU-only load shedding','RMDU-only supply not verified','SKIP')
   return off
  def run(self):
   try:
    if self.meta.get('engineering_sample'):self.row('Engineering sample mode','Production mode','Non-release inspection','INCOMPLETE')
+   ranges=validate_ranges(self.meta);self.meta.update(ranges)
    self.step('Ethernet'); n=self.capture('Windows route / adapter',self.network(self.meta['ip'])); ok=net_eval(n);self.summary['Ethernet Speed']=str(n['SpeedBps']/1000000)+' Mbps';self.row('Link Speed / Status','100 Mbps / Up',self.summary['Ethernet Speed']+' / '+n['Status'],'PASS' if ok else 'FAIL')
    if not (n.get('OperationalStatus')==1 if 'OperationalStatus' in n else n.get('Status')=='Up'):raise DataError('Ethernet link is down; DUT route unavailable')
    self.step('System');d=self.capture('System',self.c.system());self.row('Web Login','Valid MPS status','HTTP 200','PASS');sn=d['Serial Number']; mm=mac(d['MAC Address']);self.summary.update({'FW':d['Firmware Version'],'MCU FW':d['MCU FW Version'],'Web SN':sn,'Web MAC':mm})
    self.row('SN format','15 ASCII letters/digits, both types',sn,'PASS' if valid_sn(sn) else 'FAIL');a=self.eq('SN match',sn,self.meta['sn']);b=self.eq('MAC match',mm,mac(self.meta['mac']))
    if a!='PASS' or b!='PASS':raise DataError('DUT identity mismatch; controls blocked')
+   if any(ranges.values()):
+    sr=self.row('SN range',ranges['sn_start']+' - '+ranges['sn_end'],sn,'PASS' if sn_in_range(sn,ranges) else 'FAIL')
+    mr=self.row('MAC range',ranges['mac_start']+' - '+ranges['mac_end'],mm,'PASS' if mac_in_range(mm,ranges) else 'FAIL')
+    if sr!='PASS' or mr!='PASS':raise RangeRejected()
+   else:
+    self.row('SN range','Production range required','Not provided (engineering sample)','RECORD')
+    self.row('MAC range','Production range required','Not provided (engineering sample)','RECORD')
    self.eq('FW',d['Firmware Version'],self.meta['FW']);self.row('MCU FW','Record only',d['MCU FW Version'],'RECORD')
    self.c.check_maps()
    self.step('LTE / SIM');lte,sim=lte_states(d);self.summary.update({'LTE Module':lte,'SIM Card':sim,'IMEI':d.get('LTE Module (IMEI)',''),'ICCID':d.get('SIM ICCID','')});self.row('LTE Module','Record only',lte,'RECORD');self.row('SIM Card','Record only',sim,'RECORD')
@@ -169,28 +224,26 @@ class Engine:
    battery_on=False
    if initial_ok and loaded_ok:
     self.step('Battery Enable');self.enabled=True
-    self.prompt_user('Turn ON the physical Battery Switch. Keep AC, RMDU and Solar connected. Then click CHECK BATTERY ON.','CHECK BATTERY ON')
-    m=self.read('Battery ON attempt 1',lambda:self.poll(self.c.mps,lambda d:d['Battery Power']=='YES',('Battery Power',),'YES'))
-    if m is not None and m['Battery Power']!='YES':
-     self.prompt_user('Battery Power is still NO. Verify the physical Battery Switch is ON. Keep all external supplies connected. Click RECHECK BATTERY ON once ready.','RECHECK BATTERY ON')
-     m=self.read('Battery ON attempt 2',lambda:self.poll(self.c.mps,lambda d:d['Battery Power']=='YES',('Battery Power',),'YES'))
+    try:
+     m,ok=self.action('Turn ON the physical Battery Switch. Keep AC, RMDU and Solar connected. Wait for automatic detection.','CHECK BATTERY ON',self.c.mps,'Battery Power','YES',m['Battery Power'],lambda d:all(d[k]=='YES' for k in MPS[:3]))
+    except (DataError,RequestException) as e:self.row('Battery ON readback','Readable safe state',str(e),'ERROR');m=None;ok=False
     if m is not None:
-     self.capture('Battery ON MPS',m);self.checks(m,range(4),['YES']*4)
-     battery_on=m['Battery Power']=='YES'
-     # A confirmed NO means dependent testing is skipped, no command is necessary.
-     if not battery_on and m[MPS[6]]=='NO':self.enabled=False
+     self.capture('Battery ON MPS',m);self.checks(m,range(3),['YES']*3);self.action_result('Battery Power',m,ok,'YES','Battery Power')
+     battery_on=ok
+     if not battery_on and m['Battery Power']=='NO' and m[MPS[6]]=='NO':self.enabled=False
    else:self.skip('Battery Enable','Initial/loaded supply state not verified; operator action blocked')
    if battery_on:
     self.step('Door Switch')
-    self.prompt_user('Leave the door open and release the Door Switch. Click CHECK DOOR OPEN.','CHECK DOOR OPEN')
-    b=self.read('Door OPEN',lambda:self.poll(self.c.battery,lambda d:d['LID'].lower()=='opened',('LID',),'OPENED'))
+    b=self.read('Door OPEN',self.c.battery)
     if b is not None:self.eq('Door open',b['LID'].lower(),'opened')
-    self.prompt_user('Press and HOLD the Door Switch by hand. Click CHECK DOOR CLOSED. Keep holding until the next instruction appears.','CHECK DOOR CLOSED')
-    b=self.read('Door CLOSED',lambda:self.poll(self.c.battery,lambda d:d['LID'].lower()=='closed',('LID',),'closed'))
-    if b is not None:self.eq('Door closed',b['LID'].lower(),'closed')
+    try:
+     instruction='Press and HOLD the Door Switch until the next instruction appears.' if b and b['LID'].lower()=='opened' else 'Release the Door Switch until OPENED is detected, then press and HOLD until the next instruction.'
+     b2,ok=self.action(instruction,'CHECK DOOR CLOSED',self.c.battery,'LID','closed',b['LID'].lower() if b else None)
+     self.action_result('Door closed',b2,ok,'closed','LID')
+    except (DataError,RequestException) as e:self.row('Door closed','closed',str(e),'ERROR')
     self.step('Battery Inspection');self.battery_inspection()
-    self.removal_phase('Solar Removal','Solar Panel Power','CHECK SOLAR REMOVAL','Release the Door Switch. Remove Solar VDC input ONLY using the approved fixture. Keep AC, RMDU and Battery connected. Click CHECK SOLAR REMOVAL.')
-    self.removal_phase('AC Removal','Adapter Power','CHECK AC REMOVAL','Remove AC input ONLY using the approved fixture. Keep RMDU and Battery connected. Click CHECK AC REMOVAL. BMSID will be checked before automatic Battery Shutdown.')
+    self.removal_phase('Solar Removal','Solar Panel Power','CHECK SOLAR REMOVAL','Release the Door Switch. Remove Solar VDC input ONLY using the approved fixture. Keep AC, RMDU and Battery connected. Wait for automatic detection.')
+    self.removal_phase('AC Removal','Adapter Power','CHECK AC REMOVAL','Remove AC input ONLY using the approved fixture. Keep RMDU and Battery connected. Wait for automatic detection. BMSID will be checked before automatic Battery Shutdown.')
     self.bmsid_inspection()
     self.shutdown_phase(sn,mm)
    else:
@@ -200,6 +253,7 @@ class Engine:
    if d is not None:
     self.eq('Final SN',d['Serial Number'],self.meta['sn']);self.eq('Final MAC',mac(d['MAC Address']),mac(self.meta['mac']))
    self.check_stop()
+  except RangeRejected:pass
   except Abort as e:self.row('Test completion','Completed',str(e) or 'Operator stopped','INCOMPLETE')
   except Exception as e:
    # Do not log request URLs, credentials, token or response bodies.

@@ -53,3 +53,15 @@
 - Operator timeout becomes reminder; keep original action and confirmation active until acknowledgment or explicit STOP.
 - Expand Current Action on the right; reset instruction scroll position. Keep canonical report stage names and 12-step sequence.
 - Ordinary FAIL continues; preserve safety guards and official release HOLD.
+
+## V1.0.9
+- Change default SOC minimum from 45% to 40% (inclusive). Upper bound remains strictly below 50%.
+- Preserve saved station settings and historical records. Update the SOC minimum manually and save when upgrading existing stations.
+- Align all versioned build files; no changes to other acceptance limits, test flow or web controls.
+
+## V1.0.10
+- Production Data: inclusive SN/MAC start/end range checks, TXT import and record traceability; no MAC jump restriction. Reject wrong-lot DUT before physical/control actions. Engineering mode can omit all ranges, never release PASS.
+- Read Door OPEN automatically; auto-detect Battery ON, Door Close, Solar Removal and AC Removal using fresh transition and two stable samples. Enter/button backup; reminder persists; ordinary FAIL continues when safe.
+- Settings: adjustable SOH minimum, default 100%; SOC default 40% to below 50%.
+- Item 11 verifies RMDU-only PSE1/2 YES, PSE3/4 NO after MPS Battery OFF. Keep existing shutdown guard and one-POST limit.
+- GUI keyboard focus, live action guidance and regression coverage expanded.

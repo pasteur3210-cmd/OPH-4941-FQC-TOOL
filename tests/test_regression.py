@@ -10,7 +10,7 @@ F=Path(__file__).parent/'fixtures'
 def raw(n):return (F/(n+'.txt')).read_text(encoding='utf-8')
 def mp(n):return parse_mps(raw(n))
 def bt(n):return parse_battery(raw(n))
-SN='OPH494100000001';MAC='3872C0112233'; META=dict(ip='192.168.1.1',sn=SN,mac=MAC,operator='QA',po='PO',FW='OPH-4941_R0.0.16p6')
+SN='OPH494100000001';MAC='3872C0112233'; META=dict(ip='192.168.1.1',sn=SN,mac=MAC,operator='QA',po='PO',FW='OPH-4941_R0.0.16p6',sn_start='OPH494100000000',sn_end='OPH494199999999',mac_start='3872C0112200',mac_end='3872C01122FF')
 NET=dict(Name='乙太網路 5',InterfaceIndex=12,IPAddress='192.168.1.34',NextHop='0.0.0.0',MediaType='802.3',Status='Up',SpeedBps=100000000)
 @pytest.mark.parametrize('name,expected',[('no_solar',['YES','YES','NO','NO']),('initial',['YES','YES','YES','NO']),('enabled',['YES']*4),('shutdown',['YES','YES','YES','NO']),('rmdu',['NO','YES','YES','NO'])])
 def test_mps(name,expected):
@@ -39,14 +39,14 @@ def test_system():
 def test_lte(d,l,s):assert lte_states(d)==(l,s)
 @pytest.mark.parametrize('sn,ok',[(SN,True),('A'*15,False),('1'*15,False),(SN[:-1],False),(SN+'A',False),('!' +SN[1:],False),('Ａ'+SN[1:],False)])
 def test_sn(sn,ok):assert valid_sn(sn)==ok
-@pytest.mark.parametrize('field,value,result',[('SOC','44.9%','FAIL'),('SOC','45%','PASS'),('SOC','49.9%','PASS'),('SOC','50%','FAIL'),('SOH','99%','FAIL'),('SOH','100%','PASS'),('Pack Voltage','38999mV','FAIL'),('Pack Voltage','39000mV','PASS'),('Pack Voltage','54150mV','PASS'),('Pack Voltage','54151mV','FAIL'),('Minimum Cell Voltage','2500mV','FAIL'),('Minimum Cell Voltage','2501mV','PASS'),('Maximum Cell Voltage','3649mV','PASS'),('Maximum Cell Voltage','3650mV','FAIL')])
+@pytest.mark.parametrize('field,value,result',[('SOC','39.9%','FAIL'),('SOC','40%','PASS'),('SOC','44.9%','PASS'),('SOC','45%','PASS'),('SOC','49.9%','PASS'),('SOC','50%','FAIL'),('SOC','99%','FAIL'),('SOH','99%','FAIL'),('SOH','100%','PASS'),('Pack Voltage','38999mV','FAIL'),('Pack Voltage','39000mV','PASS'),('Pack Voltage','54150mV','PASS'),('Pack Voltage','54151mV','FAIL'),('Minimum Cell Voltage','2500mV','FAIL'),('Minimum Cell Voltage','2501mV','PASS'),('Maximum Cell Voltage','3649mV','PASS'),('Maximum Cell Voltage','3650mV','FAIL')])
 def test_boundaries(field,value,result):
  e=Engine(None,META,DEFAULTS,None,None);d=bt('door_closed');d[field]=value;e.battery_rules(d);assert next(x['result'] for x in e.rows if x['item']==field)==result
 @pytest.mark.parametrize('key,val',[('soc_min',50),('soh',101),('pse_min',41),('pack_min',60000),('cell_min',3650),('shutdown_wait',0),('operator_wait',1.5),('soc_max',float('nan')),('check_outage',1)])
 def test_invalid_settings(key,val):
  with pytest.raises(DataError):validate_settings(dict(DEFAULTS,**{key:val}))
 def test_settings_roundtrip(tmp_path):
- p=tmp_path/'config.json';assert load_settings(p)==DEFAULTS;s=dict(DEFAULTS,soc_min=40);atomic_json(p,s);assert load_settings(p)==s;p.write_text('bad');
+ p=tmp_path/'config.json';assert load_settings(p)==DEFAULTS;s=dict(DEFAULTS,soc_min=45);atomic_json(p,s);assert load_settings(p)==s;p.write_text('bad');
  with pytest.raises(ValueError):load_settings(p)
 @pytest.mark.parametrize('speed,status,ok',[(100000000,'Up',True),(10000000,'Up',False),(1000000000,'Up',False),(100000000,'Disconnected',False)])
 def test_net(speed,status,ok):assert net_eval(dict(NET,SpeedBps=speed,Status=status))==ok
@@ -54,7 +54,7 @@ def test_net(speed,status,ok):assert net_eval(dict(NET,SpeedBps=speed,Status=sta
 def test_bad_net(change):
  with pytest.raises(DataError):net_eval(dict(NET,**change))
 class Fake:
- def __init__(self,actual=False,change=None):self.stage=0;self.bcalls=0;self.post=0;self.actual=actual;self.change=change or {};self.system_calls=0
+ def __init__(self,actual=False,change=None):self.stage=0;self.bcalls=0;self.door_closed=False;self.post=0;self.actual=actual;self.change=change or {};self.system_calls=0
  def system(self):
   self.system_calls+=1;d=parse_system(raw('system'));d['Serial Number']=self.change.get('sn',SN);return d
  def check_maps(self):pass
@@ -63,12 +63,13 @@ class Fake:
   if self.stage>=3:d['Solar Panel Power']='NO'
   if self.stage>=4:d['Adapter Power']='NO'
   if self.stage>=4:d['Adapter Efuse A(1)']='NO';d['RMDU Efuse R(1)']='YES'
+  if self.stage==5:d.update({'PSE1 Efuse':'YES','PSE2 Efuse':'YES','PSE3 Efuse':'NO','PSE4 Efuse':'NO'})
   if not self.actual and self.stage==1:
    for k in MPS[16:20]:d[k]='35'
   d.update(self.change.get(name,{}));return d
  def battery(self):
   if self.stage>=5:d=bt('battery_off');d.update(self.change.get('battery_off',{}));return d
-  self.bcalls+=1;d=bt('door_open' if self.bcalls==1 else 'door_closed');
+  self.bcalls+=1;d=bt('door_closed' if self.door_closed else 'door_open');
   if not self.actual:d['SOC']='47%'
   d.update(self.change.get('battery_on',{}));return d
  def shutdown(self,sn,mm):
@@ -78,15 +79,19 @@ class Fake:
  def notify(self,k,v):
   if k=='stage':
    if v=='PSE Output':self.stage=1
-   elif v=='Battery Enable':self.stage=2
-   elif v=='Solar Removal':self.stage=3
-   elif v=='AC Removal':self.stage=4
+ def action(self,p):
+  if p['button']=='CHECK BATTERY ON':self.stage=2
+  elif p['button']=='CHECK DOOR CLOSED':self.door_closed=True
+  elif p['button']=='CHECK SOLAR REMOVAL':self.stage=3
+  elif p['button']=='CHECK AC REMOVAL':self.stage=4
 
 def run(f=None,settings=None,prompt=lambda _:None):
- f=f or Fake();waits=[];e=Engine(f,dict(META),settings or DEFAULTS,lambda _:NET,prompt,f.notify,waits.append);r=e.run();return r,f,waits
+ f=f or Fake();waits=[]
+ def action(p):f.action(p);prompt(p)
+ e=Engine(f,dict(META),settings or DEFAULTS,lambda _:NET,action,f.notify,waits.append,ack=lambda _:True);r=e.run();return r,f,waits
 
 def test_full_pass():
- r,f,w=run();assert r['overall']=='PASS';assert f.post==1;assert w==[10];assert r['summary']['Battery SOC']=='47%';assert r['summary']['Battery SN']=='SIB4801526E1400';assert not any(x['result']=='FAIL' for x in r['rows']);assert len(r['snapshots'])>=10
+ r,f,w=run();assert r['overall']=='PASS';assert f.post==1;assert w==[1]*4+[10];assert r['summary']['Battery SOC']=='47%';assert r['summary']['Battery SN']=='SIB4801526E1400';assert not any(x['result']=='FAIL' for x in r['rows']);assert len(r['snapshots'])>=10
 
 def test_actual_fixture_fail():
  r,f,w=run(Fake(actual=True));assert r['overall']=='FAIL';assert f.post==1;assert r['summary']['Battery SOC']=='100%';assert any(x['item']=='SOC' and x['result']=='FAIL' for x in r['rows']);assert not any(x['stage']=='AC Removal' and 'Output Power' in x['item'] for x in r['rows'])
@@ -194,7 +199,7 @@ def test_repair_pending(tmp_path,monkeypatch):
  assert dict(load_workbook(p/'Test_Record_Summary.xlsx').active.values)['Overall Result']=='ERROR';assert load_workbook(tmp_path/'FQC_Master_Record.xlsx').active.max_row==2
 
 def test_engineering_sample_not_release():
- f=Fake();e=Engine(f,dict(META,engineering_sample=True),DEFAULTS,lambda _:NET,lambda _:None,f.notify,lambda _:None);r=e.run();assert r['overall']=='INCOMPLETE';assert f.post==1
+ f=Fake();e=Engine(f,dict(META,engineering_sample=True),DEFAULTS,lambda _:NET,f.action,f.notify,lambda _:None,ack=lambda _:True);r=e.run();assert r['overall']=='INCOMPLETE';assert f.post==1
 
 class BatteryNotReady(Fake):
  def __init__(self):super().__init__();self.ready=False
@@ -203,45 +208,54 @@ class BatteryNotReady(Fake):
   if self.stage==2 and not self.ready:d['Battery Power']='NO'
   return d
 
-def test_early_ack_battery_recheck_success():
- f=BatteryNotReady();prompts=[]
- def action(p):
-  prompts.append(p['button'])
-  if p['button']=='RECHECK BATTERY ON':f.ready=True
- r,_,w=run(f,prompt=action)
- assert r['overall']=='PASS' and f.post==1
- assert prompts[:2]==['CHECK BATTERY ON','RECHECK BATTERY ON']
- assert w==[1]*10+[10]
- assert next(x for x in r['snapshots'] if x['name']=='Battery ON attempt 1')['data']['Battery Power']=='NO'
- assert next(x for x in r['snapshots'] if x['name']=='Battery ON attempt 2')['data']['Battery Power']=='YES'
- assert not any(x['result']=='FAIL' for x in r['rows'])
- assert len([x for x in r['snapshots'] if x['name']=='Operator acknowledged'])==6
-
-def test_battery_still_off_after_recheck_blocks_control():
+def test_manual_battery_confirmation_still_off_blocks_control():
  f=BatteryNotReady();prompts=[]
  r,_,w=run(f,prompt=lambda p:prompts.append(p['button']))
- assert r['overall']=='FAIL' and f.post==0 and w==[1]*20
- assert prompts==['CHECK BATTERY ON','RECHECK BATTERY ON']
+ assert r['overall']=='FAIL' and f.post==0 and w==[]
+ assert prompts==['CHECK BATTERY ON']
  assert any(x['item']=='Battery Power' and x['stage']=='Battery Enable' and x['result']=='FAIL' for x in r['rows'])
  assert not any(x['item']=='Battery safety' for x in r['rows'])
  assert any(x['stage']=='Door Switch' and x['result']=='SKIP' for x in r['rows'])
 
-def test_cancel_at_battery_recheck():
+def test_cancel_at_battery_action():
  f=BatteryNotReady()
- def action(p):
-  if p['button']=='RECHECK BATTERY ON':raise Abort('Operator stopped')
+ def action(p):raise Abort('Operator stopped')
  r,_,_=run(f,prompt=action)
  assert f.post==0 and r['overall']=='ERROR'
  assert any(x['item']=='Battery safety' for x in r['rows'])
  assert any(x['stage']=='AC Removal' and x['result']=='SKIP' for x in r['rows'])
 
-def test_live_poll_feedback_and_manual_actions():
+def test_live_poll_feedback_and_automatic_actions():
  f=Fake();events=[];prompts=[]
  def notify(k,v):f.notify(k,v);events.append((k,v))
- r=Engine(f,dict(META),DEFAULTS,lambda _:NET,prompts.append,notify,lambda _:None).run()
+ def prompt(p):prompts.append(p);f.action(p)
+ r=Engine(f,dict(META),DEFAULTS,lambda _:NET,prompt,notify,lambda _:None).run()
  assert r['overall']=='PASS'
- assert [x['button'] for x in prompts]==['CHECK BATTERY ON','CHECK DOOR OPEN','CHECK DOOR CLOSED','CHECK SOLAR REMOVAL','CHECK AC REMOVAL']
+ assert [x['button'] for x in prompts]==['CHECK BATTERY ON','CHECK DOOR CLOSED','CHECK SOLAR REMOVAL','CHECK AC REMOVAL']
+ assert len([x for x in r['snapshots'] if x['name']=='Operator acknowledged'])==0
+ assert len([x for x in r['snapshots'] if x['name']=='Action completion' and x['data']['mode']=='automatic'])==4
  assert any(k=='poll' and 'Battery Power: YES' in v for k,v in events)
  assert any(k=='poll' and 'LID: closed' in v for k,v in events)
  assert any(k=='poll' and 'Adapter Power: NO' in v for k,v in events)
  assert any(k=='stage' and 'waiting 10 s' in v for k,v in events)
+
+def test_previous_custom_soc_limit_preserved(tmp_path):
+ p=tmp_path/'fqc_settings.json';atomic_json(p,dict(DEFAULTS,soc_min=45))
+ assert load_settings(p)['soc_min']==45
+ e=Engine(None,META,load_settings(p),None,None);d=bt('door_closed');d['SOC']='40%';e.battery_rules(d)
+ assert next(x['result'] for x in e.rows if x['item']=='SOC')=='FAIL'
+ assert DEFAULTS['soc_min']==40 and DEFAULTS['soc_max']==50
+
+@pytest.mark.parametrize('soc,expected',[('39%','FAIL'),('40%','PASS'),('49%','PASS'),('50%','FAIL'),('99%','FAIL')])
+def test_new_soc_default_complete_run_and_record(tmp_path,soc,expected):
+ r,f,_=run(Fake(change={'battery_on':{'SOC':soc}}))
+ assert r['overall']==expected and f.post==1
+ assert r['settings']['soc_min']==40 and r['settings']['soc_max']==50
+ assert next(x['expected'] for x in r['rows'] if x['item']=='SOC')=='40 <= x < 50 %'
+ assert any(x['item']=='Final MAC' and x['result']=='PASS' for x in r['rows'])
+ from records import persist
+ from openpyxl import load_workbook
+ p=persist(tmp_path,r)
+ w=load_workbook(p/'Detail_Check_Info.xlsx',data_only=True)
+ assert dict(list(w['Settings'].values)[1:])['soc_min']==40
+ assert dict(list(w['Identity'].values)[1:])['Overall Result']==expected
