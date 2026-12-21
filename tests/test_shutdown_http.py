@@ -93,7 +93,7 @@ def run_http(dut):
   if p['button']=='CHECK BATTERY ON':dut.stage=1
   elif p['button']=='CHECK DOOR CLOSED':dut.door_closed=True
   elif p['button']=='CHECK SOLAR REMOVAL':
-   dut.solar_removed=True;dut.rmdu_lost=dut.lose_at_solar
+   dut.door_closed=False;dut.solar_removed=True;dut.rmdu_lost=dut.lose_at_solar
   elif p['button']=='CHECK AC REMOVAL':dut.ac_removed=True
  try:return Engine(c,dict(META),DEFAULTS,lambda _:NET,prompt,wait=waits.append,ack=lambda _:True).run(),waits,prompts
  finally:c.close()

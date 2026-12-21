@@ -72,7 +72,7 @@ def test_door_open_fail_still_checks_closed():
  f=Fake();f.door_closed=True
  r=mk(f,ack=lambda _:True).run()
  assert r['overall']=='FAIL' and f.post==1
- assert [x['result'] for x in r['rows'] if x['stage']=='Door Switch']==['FAIL','FAIL']
+ assert [x['result'] for x in r['rows'] if x['stage']=='Door Switch']==['FAIL','FAIL','PASS']
 def test_range_import_complete_and_invalid(tmp_path):
  p=tmp_path/'p.txt';base='[GENERAL]\nMODEL=OPH-4941\nCUSTOMER_PO=P\n[DEVICE]\nDUT_IP=192.168.1.1\nAPPROVED_FW=F\n[RANGE]\n'
  p.write_text(base+'\n'.join(k+'='+META[k] for k in RANGE_KEYS));assert read_production_txt(p)['mac_start']==META['mac_start']

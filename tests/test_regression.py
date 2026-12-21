@@ -82,7 +82,7 @@ class Fake:
  def action(self,p):
   if p['button']=='CHECK BATTERY ON':self.stage=2
   elif p['button']=='CHECK DOOR CLOSED':self.door_closed=True
-  elif p['button']=='CHECK SOLAR REMOVAL':self.stage=3
+  elif p['button']=='CHECK SOLAR REMOVAL':self.stage=3;self.door_closed=False
   elif p['button']=='CHECK AC REMOVAL':self.stage=4
 
 def run(f=None,settings=None,prompt=lambda _:None):

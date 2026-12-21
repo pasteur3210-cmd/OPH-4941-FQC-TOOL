@@ -116,6 +116,8 @@ class Engine:
    self.check_stop();self.notify('poll',f'BMSID: {state} | {attempt*2}/30 s')
    if b is not None and b['BMSID'].strip():break
    if attempt<15:self.wait(2)
+  if b is not None:
+   self.phase='Door Switch';self.eq('Door released',b['LID'].lower(),'opened');self.phase='AC Removal'
   identifier=b['BMSID'].strip() if b is not None else ''
   self.summary['Battery SN']=identifier
   self.row('BMSID data availability','Readable identifier',identifier or ('Empty after 30 s' if b is not None else 'No readable data after 30 s'),'PASS' if identifier else 'FAIL')
@@ -187,6 +189,7 @@ class Engine:
    for k in MPS[10:14]:self.row(k,'RMDU-only load shedding','RMDU-only supply not verified','SKIP')
   return off
  def run(self):
+  started=now();tick=time.monotonic()
   try:
    if self.meta.get('engineering_sample'):self.row('Engineering sample mode','Production mode','Non-release inspection','INCOMPLETE')
    ranges=validate_ranges(self.meta);self.meta.update(ranges)
@@ -225,7 +228,7 @@ class Engine:
    if initial_ok and loaded_ok:
     self.step('Battery Enable');self.enabled=True
     try:
-     m,ok=self.action('Turn ON the physical Battery Switch. Keep AC, RMDU and Solar connected. Wait for automatic detection.','CHECK BATTERY ON',self.c.mps,'Battery Power','YES',m['Battery Power'],lambda d:all(d[k]=='YES' for k in MPS[:3]))
+     m,ok=self.action('Turn Battery Switch ON. Keep AC, RMDU and Solar connected. Auto detection.','CHECK BATTERY ON',self.c.mps,'Battery Power','YES',m['Battery Power'],lambda d:all(d[k]=='YES' for k in MPS[:3]))
     except (DataError,RequestException) as e:self.row('Battery ON readback','Readable safe state',str(e),'ERROR');m=None;ok=False
     if m is not None:
      self.capture('Battery ON MPS',m);self.checks(m,range(3),['YES']*3);self.action_result('Battery Power',m,ok,'YES','Battery Power')
@@ -242,8 +245,8 @@ class Engine:
      self.action_result('Door closed',b2,ok,'closed','LID')
     except (DataError,RequestException) as e:self.row('Door closed','closed',str(e),'ERROR')
     self.step('Battery Inspection');self.battery_inspection()
-    self.removal_phase('Solar Removal','Solar Panel Power','CHECK SOLAR REMOVAL','Release the Door Switch. Remove Solar VDC input ONLY using the approved fixture. Keep AC, RMDU and Battery connected. Wait for automatic detection.')
-    self.removal_phase('AC Removal','Adapter Power','CHECK AC REMOVAL','Remove AC input ONLY using the approved fixture. Keep RMDU and Battery connected. Wait for automatic detection. BMSID will be checked before automatic Battery Shutdown.')
+    self.removal_phase('Solar Removal','Solar Panel Power','CHECK SOLAR REMOVAL','Release Door Switch. Remove ONLY Solar VDC using approved fixture. Keep AC, RMDU and Battery connected.')
+    self.removal_phase('AC Removal','Adapter Power','CHECK AC REMOVAL','Remove ONLY AC using approved fixture. Keep RMDU and Battery connected. BMSID then automatic Battery Shutdown.')
     self.bmsid_inspection()
     self.shutdown_phase(sn,mm)
    else:
@@ -266,4 +269,4 @@ class Engine:
   if hasattr(self.c,'login_trace'):
    for i,event in enumerate(self.c.login_trace,1):self.capture('HTTP trace '+str(i),event)
   if self.enabled:self.phase='Safety';self.row('Battery safety','Disabled verified','Not verified; keep external power, contact engineer','ERROR')
-  return dict(meta=self.meta,settings=self.s,rows=self.rows,snapshots=self.snapshots,summary=self.summary,overall=overall(self.rows),version=VERSION)
+  return dict(meta=self.meta,settings=self.s,rows=self.rows,snapshots=self.snapshots,summary=self.summary,overall=overall(self.rows),version=VERSION,start_time=started,end_time=now(),duration_sec=round(time.monotonic()-tick,1))

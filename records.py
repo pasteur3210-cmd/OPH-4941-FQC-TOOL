@@ -4,7 +4,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Font,PatternFill,Alignment
 from openpyxl.utils import get_column_letter
-from core import atomic_json,VERSION,result_counts
+from core import atomic_json,VERSION,result_counts,MPS
 
 def safe(v):
  if isinstance(v,str) and v.startswith(('=','+','-','@')):return "'"+v
@@ -41,11 +41,30 @@ def stage_results(r):
   rows=[x for x in r['rows'] if x['stage']==s];out[s]=('SKIP' if not rows or all(x['result']=='SKIP' for x in rows) else 'RECORD' if all(x['result']=='RECORD' for x in rows) else overall(rows))
  return out
 
+def display_time(value):
+ # Excel has no timezone-aware datetime type; preserve original wall time and
+ # keep full offset-bearing ISO values in result.json.
+ if not value:return ''
+ try:return dt.datetime.fromisoformat(value).strftime('%Y/%m/%d %H:%M:%S')
+ except (ValueError,TypeError):return str(value)
+
+def measured(r,stage,item):
+ # Never substitute an initial/late snapshot for an actual judged measurement.
+ return next((x['actual'] for x in r['rows'] if x['stage']==stage and x['item']==item and x['result'] in ('PASS','FAIL')), '')
+
+def numeric_measurement(value,unit=''):
+ if not value:return ''
+ try:return float(value.removesuffix(unit).strip())
+ except ValueError:return value
+
 def summary_data(r):
- m=r['meta'];s=r['summary'];d={'Test ID':r['id'],'Test Time':r['time'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'PO':m.get('po',''),'MO':m.get('mo',''),'BOM':m.get('bom',''),'Customer':m.get('customer',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'SIM Card':s.get('SIM Card','')}
+ m=r['meta'];s=r['summary']
+ d={'Test End Time':display_time(r.get('end_time') or r.get('time')),'PO':m.get('po',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'Overall Result':r['overall'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'Test Start Time':display_time(r.get('start_time')),'Test Duration (sec)':r.get('duration_sec',''),'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN (BMSID)':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'SIM Card':s.get('SIM Card','')}
+ for k in MPS[16:20]:d[k]=numeric_measurement(measured(r,'PSE Output',k))
+ for k in ('Pack Voltage','Minimum Cell Voltage','Maximum Cell Voltage'):d['Battery '+k+' (mV)']=numeric_measurement(measured(r,'Battery Inspection',k),'mV')
  if tuple(map(int,r['version'].split('.'))) >= (1,0,10):
   d.update({'SN Start':m.get('sn_start',''),'SN End':m.get('sn_end',''),'MAC Start':m.get('mac_start',''),'MAC End':m.get('mac_end','')})
- d.update(stage_results(r));d['Overall Result']=r['overall'];d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual']+' (expected '+x['expected']+')' for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));d.update({k+' Count':v for k,v in result_counts(r['rows']).items()});d['Skip Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result']=='SKIP');return d
+ d.update(stage_results(r));d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual']+' (expected '+x['expected']+')' for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));d.update({k+' Count':v for k,v in result_counts(r['rows']).items()});d['Skip Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result']=='SKIP');return d
 
 def detail_rows(r):
  return [[s['stage'],s['name'],s['time'],k,v] for s in r['snapshots'] for k,v in s['data'].items()]

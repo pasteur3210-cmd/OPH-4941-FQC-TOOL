@@ -1,8 +1,15 @@
-# OPH-4941 FQC Test Tool V1.0.10
+# OPH-4941 FQC Test Tool V1.0.11
+
+## V1.0.11 — current release (supersedes earlier reporting/UI notes)
+- No 10-minute PSE load hold; 30–40 W inclusive remains the default. LTE/SIM stays RECORD only; IMEI/ICCID and IPv4/IPv6/GNSS snapshots are retained. No LTE connection or GNSS judgment.
+- PO remains; Test ID, MO, BOM and Customer removed from all new report views and rebuilt master. UUID stays in JSON, logs and folder suffix for deduplication. Legacy production TXT keys are ignored; existing report pairs are not silently rewritten.
+- Master and summary show start/end wall-clock time and monotonic duration for new tests, PSE 1–4 measured power and battery voltage values from the judged rows, and Battery SN (BMSID). Historical start/duration remain blank when unavailable. No rejudgment of historical records; use Test Records > Repair Records / Rebuild Master to regenerate the cumulative report.
+- Shorter operator prompts retain source/fixture requirements. Overview prioritizes 12 visible stages at normal window size; scroll available at small windows. Battery Shutdown display uses OFF / ON/OFF PSE statuses. The existing late battery/BMSID read also verifies Door released = OPENED, without adding a prompt, control command or fixed delay.
+- Existing settings stay unchanged (default SOC 40 <= x < 50). Restore Default and Save Settings only when authorized. Before production use confirm approved SOC limits and run on physical DUT.
 Engineering verification release — not yet approved for production release.
 
 ## Build on GitHub (Windows EXE)
-Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.10.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
+Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.11.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
 
 For source testing: `python -m pip install -r requirements.txt`, `python -m pytest -q`, `python main.py`. `python tests/gui_smoke.py` requires a graphical desktop and uses a simulated DUT; on Linux use `xvfb-run -a python tests/gui_smoke.py`.
 

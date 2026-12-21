@@ -1,3 +1,9 @@
+## V1.0.11
+- Report cleanup: omit Test ID/MO/BOM/Customer, PO retained; UUID internal. New timing, judged PSE and battery measurement columns; Battery SN (BMSID).
+- Preserve legacy JSON and deduplication; rebuild master only, no historical verdict changes.
+- Compact overview, shorter safety prompts, unambiguous Battery Power OFF and PSE state.
+- Check released door using existing late BMSID sample. LTE/SIM record-only, no extra LTE wait, no PSE 10-minute hold; existing limits and safety gates unchanged.
+
 ## V1.0.5
 - BMSID readiness polling, 30 s nominal maximum, continue after FAIL.
 - Use current MPS for OFF and final OFF; preserve external/source safety gates; no post-shutdown Battery telemetry reads.

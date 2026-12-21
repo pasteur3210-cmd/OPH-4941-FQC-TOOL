@@ -43,11 +43,11 @@ def flow_state(stage,rows,active,finished):
  elif stage=='Battery Inspection':actual='SOC '+d.get('SOC','-')+' / SOH '+d.get('SOH','-')
  elif stage=='AC Removal':actual='Adapter Power: '+d.get('Adapter Power','-')+' / BMSID: '+d.get('BMSID data availability','-')
  elif stage=='System':actual='SN / MAC / FW matched; ranges checked'
- elif stage=='Battery Shutdown':actual='Battery OFF: '+d.get('Battery OFF verification','-')+' / PSE '+ '/'.join(d.get(k,'-') for k in MPS[10:14])
+ elif stage=='Battery Shutdown':actual='Battery Power: OFF / PSE '+ '/'.join({'YES':'ON','NO':'OFF'}.get(d.get(k),'-') for k in MPS[10:14])
  elif stage=='Final Identity':actual='SN / MAC matched'
  elif stage=='Initial Power':actual='AC / RMDU / Solar ON; Battery OFF'
  elif stage=='Battery Enable':actual='Battery Power: '+d.get('Battery Power','-')
- elif stage=='Door Switch':actual=d.get('Door open','-')+' → '+d.get('Door closed','-')
+ elif stage=='Door Switch':actual=d.get('Door open','-')+' → '+d.get('Door closed','-')+(' → '+d['Door released'] if 'Door released' in d else '')
  elif stage=='LTE / SIM':actual='LTE '+d.get('LTE Module','-')+' / SIM '+d.get('SIM Card','-')
  else:actual=rows[-1]['item']+': '+rows[-1]['actual']
  return ('RECORD' if all(r['result']=='RECORD' for r in rows) else 'PASS'),actual
@@ -71,7 +71,7 @@ class App:
   try:self.settings=load_settings(self.settings_path)
   except Exception:self.settings=dict(DEFAULTS);self.settings_error='Settings file invalid. Review and save defaults before testing.'
   self.diag=GuiDiagnostics(ROOT/'records/GUI_Diagnostics');self.diag.start();root.protocol('WM_DELETE_WINDOW',self.close)
-  style=ttk.Style(root);style.configure('Flow.Treeview',rowheight=22,font=('Arial',10));style.configure('Flow.Treeview.Heading',font=('Arial',10,'bold'));style.configure('Detail.Treeview',rowheight=21,font=('Arial',9));style.configure('TNotebook.Tab',font=('Arial',11,'bold'),padding=(14,7));style.configure('Action.TButton',font=('Arial',11,'bold'),padding=(12,8));style.configure('Treeview',rowheight=24)
+  style=ttk.Style(root);style.configure('Flow.Treeview',rowheight=20,font=('Arial',10));style.configure('Flow.Treeview.Heading',font=('Arial',10,'bold'));style.configure('Detail.Treeview',rowheight=21,font=('Arial',9));style.configure('TNotebook.Tab',font=('Arial',11,'bold'),padding=(14,7));style.configure('Action.TButton',font=('Arial',11,'bold'),padding=(12,8));style.configure('Treeview',rowheight=24)
   self.nb=ttk.Notebook(root);self.nb.pack(fill='both',expand=True,padx=8,pady=8)
   self.test=ttk.Frame(self.nb,padding=10);self.prod=ttk.Frame(self.nb,padding=12);self.cfg=ttk.Frame(self.nb,padding=10);self.rec=ttk.Frame(self.nb,padding=15)
   for frame,label in [(self.test,'FQC Test'),(self.prod,'Production Data'),(self.cfg,'Settings'),(self.rec,'Test Records')]:self.nb.add(frame,text=label)
@@ -102,7 +102,7 @@ class App:
   # Compact flow dashboard: fixed stage overview on the left, controls on the right.
   self.rows=[];self.active_stage=None;self.follow=True;self.detail_stage=None;self.finished=False
   body=ttk.Frame(self.test);body.pack(fill='both',expand=True,pady=(6,0));body.columnconfigure(0,weight=1,minsize=330);body.columnconfigure(1,weight=0,minsize=270);body.rowconfigure(0,weight=1)
-  left=ttk.Frame(body);left.grid(row=0,column=0,sticky='nsew',padx=(0,8));left.columnconfigure(0,weight=1);left.rowconfigure(1,weight=3);left.rowconfigure(3,weight=1)
+  left=ttk.Frame(body);left.grid(row=0,column=0,sticky='nsew',padx=(0,8));left.columnconfigure(0,weight=1);left.rowconfigure(1,weight=0);left.rowconfigure(3,weight=1)
   flow_header=ttk.Frame(left);flow_header.grid(row=0,column=0,sticky='ew',pady=(0,4))
   ttk.Label(flow_header,text='FQC TEST FLOW',font=('Arial',11,'bold')).pack(side='left')
   self.stage_text=tk.StringVar(value='READY | 0 / 12');ttk.Label(flow_header,textvariable=self.stage_text,font=('Arial',10,'bold')).pack(side='right')
@@ -111,6 +111,7 @@ class App:
   self.flow.grid(row=0,column=0,sticky='nsew');ys=ttk.Scrollbar(overview,command=self.flow.yview);ys.grid(row=0,column=1,sticky='ns');self.flow.configure(yscrollcommand=ys.set)
   for key,title,w,minimum,stretch in [('step','Step',44,38,False),('stage','Test Item',152,100,True),('result','Status',90,75,False),('actual','Actual / Detail',255,95,True)]:
    self.flow.heading(key,text=title);self.flow.column(key,width=w,minwidth=minimum,stretch=stretch,anchor='center' if key in ('step','result') else 'w')
+  left.bind('<Configure>',lambda e:self.flow.configure(height=max(4,min(12,(e.height-110)//20))))
   self.flow.bind('<<TreeviewSelect>>',self.select_stage);self.flow.bind('<Configure>',lambda _:self.flow.see(self.active_stage) if self.follow and self.active_stage and self.flow.exists(self.active_stage) else None)
   detail_header=ttk.Frame(left);detail_header.grid(row=2,column=0,sticky='ew',pady=(6,3))
   self.detail_title=tk.StringVar(value='CHECK DETAILS')
@@ -132,7 +133,7 @@ class App:
   self.action_heading=tk.Label(self.action_panel,textvariable=self.action_title,font=('Arial',11,'bold'),anchor='w',justify='left',wraplength=250,bg='#e6eef8',fg='#193f69');self.action_heading.pack(fill='x',padx=9,pady=(5,2))
   # Scrollable action text keeps long instructions and safety warnings readable at small sizes.
   inst_frame=tk.Frame(self.action_panel,bg='#e6eef8');inst_frame.pack(fill='both',expand=True,padx=1)
-  self.instruction=tk.Text(inst_frame,height=4,width=1,wrap='word',font=('Arial',11),relief='flat',borderwidth=0,bg='#e6eef8',fg='#193f69',padx=8,pady=3,cursor='arrow');self.instruction.pack(side='left',fill='both',expand=True);inst_scroll=ttk.Scrollbar(inst_frame,command=self.instruction.yview);inst_scroll.pack(side='right',fill='y');self.instruction.configure(state='disabled',yscrollcommand=inst_scroll.set)
+  self.instruction=tk.Text(inst_frame,height=5,width=1,wrap='word',font=('Arial',10),relief='flat',borderwidth=0,bg='#e6eef8',fg='#193f69',padx=8,pady=3,cursor='arrow');self.instruction.pack(side='left',fill='both',expand=True);inst_scroll=ttk.Scrollbar(inst_frame,command=self.instruction.yview);inst_scroll.pack(side='right',fill='y');self.instruction.configure(state='disabled',yscrollcommand=inst_scroll.set)
   self.action_text.trace_add('write',lambda *_:self.refresh_instruction());self.refresh_instruction()
   self.action_row=tk.Frame(self.action_panel,bg='#e6eef8');self.action_row.pack(side='bottom',fill='x',padx=7,pady=(2,6),before=inst_frame)
   self.banner=tk.Label(self.action_row,textvariable=self.status,anchor='w',justify='left',wraplength=245,bg='#e6eef8',fg='#193f69',font=('Arial',9));self.banner.pack(fill='x')
