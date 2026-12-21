@@ -1,5 +1,5 @@
 """Allowlisted local DUT reads and one guarded shutdown POST."""
-import ipaddress,json,subprocess
+import ipaddress,json,subprocess,datetime as dt,re
 import requests
 from requests.auth import HTTPBasicAuth
 from urllib.parse import urlsplit
@@ -10,14 +10,15 @@ class WebClient:
  def __init__(self,host,user,password):
   ip=ipaddress.IPv4Address(host)
   if not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_multicast:raise DataError('Local DUT IPv4 required')
-  self.base='http://'+str(ip); self.session=requests.Session(); self.session.trust_env=False; self.auth=HTTPBasicAuth(user,password); self.session.auth=self.auth
-  self.logged_in=False; self.login_trace=[]
+  self.host=str(ip);self.base='http://'+self.host;self.auth=HTTPBasicAuth(user,password);self.login_trace=[];self._new_session()
+ def _new_session(self):
+  self.session=requests.Session();self.session.trust_env=False;self.session.auth=self.auth;self.logged_in=False
  def _read(self,path,anonymous=False):
   # Explicitly suppress Basic auth for the initial challenge, not subsequent reads.
   kw={'auth':lambda req:req} if anonymous else {}
-  r=self.session.get(self.base+path,timeout=(4,8),allow_redirects=False,headers={'Cache-Control':'no-cache'},**kw)
-  if len(self.login_trace)<100:
-   self.login_trace.append({'path':path,'http':r.status_code,'anonymous':anonymous,'basic_challenge':r.headers.get('WWW-Authenticate','').lower().startswith('basic'),'session_cookie':any(c.name=='sessionid' for c in self.session.cookies)})
+  r=self.session.get(self.base+path,timeout=(4,8),allow_redirects=False,headers={'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'},**kw)
+  if len(self.login_trace)<100 or (r.status_code!=200 and len(self.login_trace)<500):
+   self.login_trace.append({'time':dt.datetime.now().astimezone().isoformat(timespec='seconds'),'path':path,'http':r.status_code,'anonymous':anonymous,'basic_challenge':r.headers.get('WWW-Authenticate','').lower().startswith('basic'),'session_cookie':any(c.name=='sessionid' for c in self.session.cookies)})
   return r
  def login(self):
   if self.logged_in:return
@@ -39,13 +40,37 @@ class WebClient:
   if path not in ('/home.htm','/status.htm','/rrph_select.htm','/rrph_battery.htm','/rrph_select_status.htm','/rrph_battery_status.htm'):raise DataError('Read path not allowed')
   self.login()
   r=self._read(path)
-  if r.status_code!=200:raise DataError('GET '+path+' HTTP '+str(r.status_code)+' after home login')
+  if r.status_code!=200:raise HttpReadError(path,r.status_code)
   return r.text
  def system(self):return parse_system(self.get('/status.htm'))
  def check_maps(self):
   verify_mapping(self.get('/rrph_select.htm'),MPS_IDS);verify_mapping(self.get('/rrph_battery.htm'),BAT_IDS)
  def mps(self):return parse_mps(self.get('/rrph_select_status.htm'))
  def battery(self):return parse_battery(self.get('/rrph_battery_status.htm'))
+ def recover_session(self,sn,expected_mac,ping_count,check_stop,progress):
+  # Read-only recovery. The ping result is evidence, never an acceptance gate.
+  check_stop();progress('Ping DUT', 'RUNNING')
+  try:
+   p=subprocess.run(['ping.exe','-n',str(int(ping_count)),'-w','1000',self.host],
+       capture_output=True,timeout=2*int(ping_count)+3,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+   # Windows ping can return success for unreachable messages. Count TTL replies.
+   raw=p.stdout.decode('ascii',errors='ignore') if isinstance(p.stdout,bytes) else str(p.stdout)
+   replies=len(re.findall(r'(?i)\bTTL\s*=',raw))
+   ping=f'{replies}/{int(ping_count)} replies (exit {p.returncode})'
+  except (OSError,subprocess.TimeoutExpired) as e:ping='Unavailable: '+type(e).__name__
+  progress('Ping DUT',ping);check_stop()
+  progress('Web session','Reconnecting')
+  self.session.close();self._new_session()
+  self.login();progress('Web session','Authenticated');check_stop()
+  d=self.system();check_stop()
+  if d['Serial Number']!=sn or mac(d['MAC Address'])!=mac(expected_mac):
+   progress('DUT identity','MISMATCH')
+   raise RecoveryBlocked('Recovery DUT identity mismatch; dependent actions blocked')
+  progress('DUT identity','Matched')
+  # Reopen status pages as the browser does; strict firmware mapping validation.
+  verify_mapping(self.get('/rrph_select.htm'),MPS_IDS);check_stop()
+  verify_mapping(self.get('/rrph_battery.htm'),BAT_IDS);check_stop()
+  progress('Status pages','Refreshed / mapping verified')
  def shutdown(self,sn,expected_mac):
   # RMDU must maintain supply after Battery OFF. Solar and AC may be absent.
   # Source selection is recorded, not a shutdown gate.

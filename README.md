@@ -1,6 +1,13 @@
-# OPH-4941 FQC Test Tool V1.0.11
+# OPH-4941 FQC Test Tool V1.0.12
 
-## V1.0.11 — current release (supersedes earlier reporting/UI notes)
+## V1.0.12 — automatic read-only recovery
+- Battery Enable, Door close, Solar removal and AC removal: after 40 s without a verified target or on HTTP 401 / 3 consecutive read errors, perform read-only recovery (ping 4 packets, new HTTP session, login, identity SN/MAC, mapping pages, fresh readback). Ping success is not PASS. No POST in recovery; never reuse unverified session after failed recovery.
+- Two recovery attempts per action by default; if still unverified after the next threshold, terminate ERROR/HOLD; do not continue dependent actions. HTTP/ICMP operation latency adds to elapsed time. STOP checked between operations; original Enter manual readback is retained. Two consecutive fresh matching samples required, including after reconnect. Existing supply guards remain.
+- Settings adds recovery threshold (10–120 s), ping count (1–4) and maximum attempts (1–3). V1.0.11 settings migrate without changing approved values; existing file not overwritten until Save Settings. Operator reminder is unchanged.
+- Recovery progress displayed in Current Action and recorded in JSON, Detail and debug log. Shutdown retains single guarded POST and existing bounded readback; no automatic recovery within POST or shutdown verification.
+- Based on V1.0.11 2026-12-21 record: repeated Battery NO; 401 at attempts 146 and 148. Root cause not proven. Physical validation required.
+
+## V1.0.11 — previous release (supersedes earlier reporting/UI notes)
 - No 10-minute PSE load hold; 30–40 W inclusive remains the default. LTE/SIM stays RECORD only; IMEI/ICCID and IPv4/IPv6/GNSS snapshots are retained. No LTE connection or GNSS judgment.
 - PO remains; Test ID, MO, BOM and Customer removed from all new report views and rebuilt master. UUID stays in JSON, logs and folder suffix for deduplication. Legacy production TXT keys are ignored; existing report pairs are not silently rewritten.
 - Master and summary show start/end wall-clock time and monotonic duration for new tests, PSE 1–4 measured power and battery voltage values from the judged rows, and Battery SN (BMSID). Historical start/duration remain blank when unavailable. No rejudgment of historical records; use Test Records > Repair Records / Rebuild Master to regenerate the cumulative report.
@@ -9,7 +16,7 @@
 Engineering verification release — not yet approved for production release.
 
 ## Build on GitHub (Windows EXE)
-Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.11.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
+Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.12.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
 
 For source testing: `python -m pip install -r requirements.txt`, `python -m pytest -q`, `python main.py`. `python tests/gui_smoke.py` requires a graphical desktop and uses a simulated DUT; on Linux use `xvfb-run -a python tests/gui_smoke.py`.
 

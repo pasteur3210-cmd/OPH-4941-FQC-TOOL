@@ -1,3 +1,7 @@
+## V1.0.12
+- Bounded read-only Ping/session/login/identity/status refresh recovery on stale action or HTTP 401/read failures. Fresh two-sample criteria, STOP and single shutdown POST retained.
+- Recovery settings migrate from prior config without changing limits. Recovery diagnostics and GUI status.
+
 ## V1.0.11
 - Report cleanup: omit Test ID/MO/BOM/Customer, PO retained; UUID internal. New timing, judged PSE and battery measurement columns; Battery SN (BMSID).
 - Preserve legacy JSON and deduplication; rebuild master only, no historical verdict changes.

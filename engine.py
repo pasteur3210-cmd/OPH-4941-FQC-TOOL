@@ -22,12 +22,38 @@ class Engine:
  def step(self,name):self.check_stop();self.phase=name;self.notify('stage',name)
  def action(self,text,button,fn,field,target,baseline,guard=lambda d:True):
   # Only a fresh non-target -> target transition with two consecutive reads passes.
-  # An explicit confirmation causes an immediate fresh read; it never asserts PASS.
   self.check_stop();self.action_id+=1
   token=self.action_id
   instruction={'stage':self.phase,'text':text,'button':button,'token':token,'field':field,'target':target}
   self.capture('Operator instruction',instruction);self.prompt(instruction)
   count=0;elapsed=0;errors=0;streak=0;last=None;armed=baseline is not None and baseline!=target;manual=False
+  started=time.monotonic();reminded=False;recoveries=0;next_recovery=self.s['recovery_threshold']
+  can_recover=callable(getattr(self.c,'recover_session',None))
+  def clock():return max(elapsed,time.monotonic()-started)
+  def recover(reason):
+   nonlocal recoveries,streak,errors,next_recovery
+   streak=0
+   # Keep retrying only the read-only reconnect, never use unverified identity.
+   while recoveries<self.s['recovery_attempts']:
+    self.check_stop();recoveries+=1
+    info=dict(instruction,attempt=recoveries,maximum=self.s['recovery_attempts'],reason=reason,previous=last or 'Unavailable')
+    self.capture('Recovery start',{**info,'elapsed_sec':round(clock(),1)})
+    self.notify('recovery_start',info)
+    def progress(step,status):
+     event=dict(info,step=step,status=status);self.capture('Recovery progress',event);self.notify('recovery_progress',event)
+    try:
+     self.c.recover_session(self.meta['sn'],self.meta['mac'],self.s['ping_count'],self.check_stop,progress)
+     self.check_stop()
+    except RecoveryBlocked:raise
+    except (DataError,RequestException) as e:
+     reason=str(e) if isinstance(e,DataError) else type(e).__name__
+     self.capture('Recovery failed',dict(info,error=reason));self.notify('recovery_progress',dict(info,step='Recovery',status='Failed: '+reason))
+     continue
+    self.capture('Recovery complete',dict(info,status='Awaiting fresh read'))
+    self.notify('recovery_end',dict(info,manual=manual))
+    errors=0;next_recovery=clock()+self.s['recovery_threshold']
+    return
+   raise RecoveryBlocked('Web recovery exhausted; current state not verified; keep remaining power connected')
   try:
    while True:
     self.check_stop()
@@ -38,26 +64,33 @@ class Engine:
     except (DataError,RequestException) as e:
      errors+=1;streak=0;self.capture('Action read error',{'attempt':count,'error':str(e) if isinstance(e,DataError) else type(e).__name__})
      self.check_stop()
-     if errors>=3:raise DataError('Live action status unavailable after 3 consecutive reads')
-     self.notify('poll','Web status unavailable; retrying (no automatic PASS)')
+     if can_recover and (getattr(e,'status',None)==401 or errors>=3 or (not manual and clock()>=next_recovery)):
+      recover('HTTP 401' if getattr(e,'status',None)==401 else '3 consecutive read errors' if errors>=3 else 'Readback still unstable at recovery threshold')
+     elif errors>=3:raise DataError('Live action status unavailable after 3 consecutive reads')
+     else:self.notify('poll','Web status unavailable; retrying (no automatic PASS)')
     else:
      self.check_stop();errors=0
      if not guard(d):raise DataError('Action safety: required supply lost; keep remaining power connected')
      value=d[field].lower() if field=='LID' else d[field]
      if value!=target:armed=True;streak=0
      elif armed:streak+=1
-     if count==1 or value!=last or streak==2 or manual or count%60==0:
-      self.capture('Action sample',dict(d,attempt=count,transition_armed=armed,stable_reads=streak))
+     if count==1 or value!=last or streak==2 or manual or count%60==0 or recoveries:
+      self.capture('Action sample',dict(d,attempt=count,transition_armed=armed,stable_reads=streak,recovery_attempts=recoveries))
      last=value
-     suffix=' | Still waiting' if elapsed>=self.s['operator_wait'] else ''
+     suffix=' | Still waiting' if clock()>=self.s['operator_wait'] else ''
      self.notify('poll',f'{field}: {value} | Target: {target} | {streak}/2'+suffix+'\nENTER to check')
      if streak>=2:
-      self.capture('Action completion',{'button':button,'mode':'manual' if manual else 'automatic','result':'PASS'})
+      self.capture('Action completion',{'button':button,'mode':'manual' if manual else 'automatic','result':'PASS','recovery_attempts':recoveries})
       return d,True
      if manual and (value!=target or not armed):
       self.capture('Action completion',{'button':button,'mode':'manual','result':'FAIL','reason':'Target or transition not verified'})
       return d,False
-    if elapsed==self.s['operator_wait']:self.notify('reminder',dict(instruction,seconds=elapsed))
+     if can_recover and not manual and clock()>=next_recovery:
+      if recoveries>=self.s['recovery_attempts']:
+       raise RecoveryBlocked('State still not verified after recovery limit; keep remaining power connected')
+      recover(f'{field}: {value}; stable target {target} not verified')
+    if not reminded and clock()>=self.s['operator_wait']:
+     reminded=True;self.notify('reminder',dict(instruction,seconds=int(clock())))
     self.wait(1);elapsed+=1
   finally:self.notify('action_end',token)
  def action_result(self,item,d,ok,target,field):
@@ -134,6 +167,7 @@ class Engine:
   try:
    m,ok=self.action(instruction,button,self.c.mps,field,'NO',pre[field],lambda d:d['RMDU Power']=='YES' and d['Battery Power']=='YES')
    self.action_result(field,m,ok,'NO',field)
+  except RecoveryBlocked:raise
   except (DataError,RequestException) as e:
    self.row('Removal safety' if 'safety' in str(e) else stage+' readback','Readable safe state',str(e),'ERROR')
    self.row(field,'NO','Current status not verified','SKIP')
@@ -229,6 +263,7 @@ class Engine:
     self.step('Battery Enable');self.enabled=True
     try:
      m,ok=self.action('Turn Battery Switch ON. Keep AC, RMDU and Solar connected. Auto detection.','CHECK BATTERY ON',self.c.mps,'Battery Power','YES',m['Battery Power'],lambda d:all(d[k]=='YES' for k in MPS[:3]))
+    except RecoveryBlocked:raise
     except (DataError,RequestException) as e:self.row('Battery ON readback','Readable safe state',str(e),'ERROR');m=None;ok=False
     if m is not None:
      self.capture('Battery ON MPS',m);self.checks(m,range(3),['YES']*3);self.action_result('Battery Power',m,ok,'YES','Battery Power')
@@ -243,6 +278,7 @@ class Engine:
      instruction='Press and HOLD the Door Switch until the next instruction appears.' if b and b['LID'].lower()=='opened' else 'Release the Door Switch until OPENED is detected, then press and HOLD until the next instruction.'
      b2,ok=self.action(instruction,'CHECK DOOR CLOSED',self.c.battery,'LID','closed',b['LID'].lower() if b else None)
      self.action_result('Door closed',b2,ok,'closed','LID')
+    except RecoveryBlocked:raise
     except (DataError,RequestException) as e:self.row('Door closed','closed',str(e),'ERROR')
     self.step('Battery Inspection');self.battery_inspection()
     self.removal_phase('Solar Removal','Solar Panel Power','CHECK SOLAR REMOVAL','Release Door Switch. Remove ONLY Solar VDC using approved fixture. Keep AC, RMDU and Battery connected.')

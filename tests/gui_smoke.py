@@ -8,7 +8,7 @@ from test_regression import Fake,META,NET
 from unittest.mock import patch
 from core import DEFAULTS,RANGE_KEYS
 
-def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False,manual=False):
+def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False,manual=False,recovery=False):
  with tempfile.TemporaryDirectory() as td:
   main.ROOT=Path(td);root=tk.Tk();app=App(root);root.update();root.geometry('800x590');root.update();assert app.start_btn.winfo_ismapped();assert app.stop_btn.winfo_ismapped();assert app.start_btn.winfo_rooty()+app.start_btn.winfo_height()<=root.winfo_rooty()+root.winfo_height();root.geometry('1240x800');root.update()
   assert set(app.vars)=={'po','sn','mac','ip','operator','FW','user','password',*RANGE_KEYS};assert app.vars['user'].get()==app.vars['password'].get()=='admin';assert main.PRODUCTION_KEYS==('operator','FW','user','password');assert len(app.entries)==12;assert app.nb.tab(1,'text')=='Production Data';assert app.nb.tab(2,'text')=='Settings';assert app.nb.tab(3,'text')=='Test Records';assert set(app.field_entries)=={'po','sn','mac','ip'};assert app.action_panel.winfo_ismapped();assert float(app.cfgvars['soc_min'].get())==40;app.cfgvars['soc_min'].set('45');app.restore();assert float(app.cfgvars['soc_min'].get())==40
@@ -24,6 +24,13 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False,man
   app.nb.select(app.test);root.update()
   if reminder:app.settings['operator_wait']=1
   f=Fake(change={"battery_on":{"SOC":"99%"}} if expected=="FAIL" else None);f.close=lambda:None
+  if recovery:
+   from test_v112 import RecoverFake
+   class SlowRecovery(RecoverFake):
+    def recover_session(self,sn,mm,n,check,progress):
+     progress('Ping DUT','RUNNING');time.sleep(.25);check()
+     super().recover_session(sn,mm,n,check,progress);time.sleep(.25)
+   f=SlowRecovery('401');f.close=lambda:None
   # Delegate stage notification to fake DUT and the real Tk event queue.
   Real=main.Engine
   def new_engine(c,m,s,n,p,notify,wait,stopped,ack):
@@ -31,9 +38,15 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False,man
    return Real(c,m,s,n,p,both,lambda _:wait(.27 if manual else .15),stopped,ack)
   with patch('main.WebClient',return_value=f),patch('main.ethernet',return_value=NET),patch('main.Engine',side_effect=new_engine):
    app.start();assert app.running;assert str(app.cfgwidgets[0]['state'])=='disabled';deadline=time.monotonic()+12
-   seen=[];reminded=False;handled=set()
+   seen=[];reminded=False;handled=set();recovery_seen=False
    while app.running and time.monotonic()<deadline:
     root.update()
+    if recovery and app.action_title.get()=='AUTO RECOVERY' and not recovery_seen:
+     assert str(app.cont['state'])=='disabled' and str(app.stop_btn['state'])=='normal'
+     recovery_seen=True
+     if shot:
+      import subprocess
+      subprocess.run(['import','-window',str(root.winfo_id()),str(shot)],check=True)
     if app.prompt_pending and app.prompt_token not in handled:
      button=app.cont.cget('text');token=app.prompt_token
      if reminder and button=='CHECK SOLAR REMOVAL' and not reminded:
@@ -66,6 +79,7 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False,man
        app.cont.event_generate('<KeyRelease-Return>');root.update()
     time.sleep(.03)
    if reminder:assert reminded
+   if recovery:assert recovery_seen and f.recovered==1
    root.update();assert not app.running,app.status.get();assert app.result_text.get()==('ERROR' if stop else expected),app.result_text.get()
    report=list((Path(td)/'records').glob('*/result.json'));assert len(report)==1
    import json
@@ -87,9 +101,9 @@ def run_gui(expected="PASS",sample=False,stop=False,shot=None,reminder=False,man
    app.show_all();root.update();assert len(app.tree.get_children())==len(data['rows'])
    if not stop:
     app.focus_stage('Battery Inspection');root.update();assert len(app.tree.get_children())==5
-   if shot:
+   if shot and not recovery:
     import subprocess
     subprocess.run(['import','-window',str(root.winfo_id()),str(shot)],check=True)
   app.close();print(f'GUI smoke {"STOP" if stop else expected+" (engineering)" if sample else expected} scenario PASS: startup, 800x590 controls, Settings save/restore/lock, operator prompts, worker thread, full simulated run, report write, close.')
 if __name__=='__main__':
- run_gui(shot=sys.argv[1] if len(sys.argv)>1 else None);run_gui('FAIL',sample=True,shot=sys.argv[2] if len(sys.argv)>2 else None);run_gui(stop=True);run_gui('FAIL',reminder=True);run_gui(stop=True,reminder=True);run_gui(manual=True)
+ run_gui(shot=sys.argv[1] if len(sys.argv)>1 else None);run_gui('FAIL',sample=True,shot=sys.argv[2] if len(sys.argv)>2 else None);run_gui(stop=True);run_gui('FAIL',reminder=True);run_gui(stop=True,reminder=True);run_gui(manual=True);run_gui(recovery=True,shot=sys.argv[3] if len(sys.argv)>3 else None)

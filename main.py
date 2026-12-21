@@ -159,7 +159,7 @@ class App:
   body.bind('<Configure>',resize_action)
   self.reset_flow()
   self.cfgvars={};self.cfgwidgets=[]
-  labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH minimum (>= %)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator reminder (seconds)','check_outage':'Require initial Adapter Outage status (optional)','check_rmdu_pse':'Legacy option (RMDU PSE check is now mandatory)'}
+  labels={'soc_min':'SOC minimum (>= %)', 'soc_max':'SOC maximum (< %)', 'soh':'SOH minimum (>= %)','pack_min':'Pack minimum (>= mV)','pack_max':'Pack maximum (<= mV)','cell_min':'Minimum cell (> mV)','cell_max':'Maximum cell (< mV)','pse_min':'PSE minimum (>= W)','pse_max':'PSE maximum (<= W)','shutdown_wait':'Shutdown wait (seconds)','operator_wait':'Operator reminder (seconds)','check_outage':'Require initial Adapter Outage status (optional)','check_rmdu_pse':'Legacy option (RMDU PSE check is now mandatory)','recovery_threshold':'Recovery threshold (seconds)','ping_count':'Recovery Ping packets','recovery_attempts':'Max recovery attempts'}
   for i,(k,v) in enumerate(self.settings.items()):
    self.cfgvars[k]=tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=str(v));row=i//2;col=(i%2)*2
    if isinstance(v,bool):w=ttk.Checkbutton(self.cfg,text=labels[k],variable=self.cfgvars[k]);w.grid(row=row,column=col,columnspan=2,sticky='w',pady=8)
@@ -319,6 +319,22 @@ class App:
      if not live:continue
      self.nb.select(self.test);self.prompt_pending=True;self.prompt_token=v['token'];self.set_action('AUTO DETECTING',v['text'],'Perform action; ENTER to check.', 'amber');self.cont.configure(state='normal',text=v['button']);self.cont.focus_set();self.diag.log('PROMPT_SHOWN',stage=v['stage'],button=v['button'],token=v['token'])
      self.update_flow()
+    elif k=='recovery_start' and not self.cancel.is_set():
+     if self.prompt_token!=v['token']:continue
+     self.prompt_pending=False;self.cont.configure(state='disabled',text='RECOVERING WEB...')
+     self.set_action('AUTO RECOVERY',v['reason']+'\nKeep current physical connections. Please wait.',f"Recovery {v['attempt']}/{v['maximum']} | Ping DUT...",'amber')
+     self.diag.log('RECOVERY_START',stage=v['stage'],attempt=v['attempt'],reason=v['reason'])
+    elif k=='recovery_progress' and not self.cancel.is_set():
+     if self.prompt_token==v['token']:
+      self.status.set(f"Recovery {v['attempt']}/{v['maximum']} | {v['step']}: {v['status']}")
+      self.diag.log('RECOVERY_PROGRESS',step=v['step'],status=v['status'])
+    elif k=='recovery_end' and not self.cancel.is_set():
+     if self.prompt_token==v['token']:
+      self.set_action('AUTO DETECTING',v['text'],'Reconnected. Waiting for fresh status...', 'amber')
+      if not v['manual']:
+       self.prompt_pending=True;self.cont.configure(state='normal',text=v['button']);self.cont.focus_set()
+      else:self.cont.configure(state='disabled',text='CHECKING DUT...')
+      self.diag.log('RECOVERY_END',stage=v['stage'],attempt=v['attempt'])
     elif k=='action_end':
      if self.prompt_token==v:
       self.prompt_pending=False;self.prompt_token=None;self.cont.configure(state='disabled',text='AUTOMATIC CHECK')

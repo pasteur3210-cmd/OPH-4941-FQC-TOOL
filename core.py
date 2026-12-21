@@ -3,14 +3,18 @@ import re, json, math, os, ipaddress, tempfile
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from bs4 import BeautifulSoup
-VERSION='1.0.11'
-DEFAULTS=dict(soc_min=40,soc_max=50,soh=100,pack_min=39000,pack_max=54150,cell_min=2500,cell_max=3650,pse_min=30,pse_max=40,shutdown_wait=10,operator_wait=120,check_outage=False,check_rmdu_pse=False)
+VERSION='1.0.12'
+DEFAULTS=dict(soc_min=40,soc_max=50,soh=100,pack_min=39000,pack_max=54150,cell_min=2500,cell_max=3650,pse_min=30,pse_max=40,shutdown_wait=10,operator_wait=120,check_outage=False,check_rmdu_pse=False,recovery_threshold=40,ping_count=4,recovery_attempts=2)
 MPS_IDS='adapter_power_good rmdu_power_good solar_power_good battery_power_good adapter_efuse1 rmdu_efuse1 battery_efuse adapter_efuse2 rmdu_efuse solar_charge_efuse pse1_efuse pse2_efuse pse3_efuse pse4_efuse mppt_current mppt_voltage pse1_power pse2_power pse3_power pse4_power ac_power_detect'.split()
 BAT_IDS=['master_lid']+['battery_'+x for x in 'bmsid hwversion swversion cyclecount soc soh packvoltage packcurrent mincellvoltage maxcellvoltage mincelltemperature maxcelltemperature charging_status'.split()]
 MPS=['Adapter Power','RMDU Power','Solar Panel Power','Battery Power','Adapter Efuse A(1)','RMDU Efuse R(1)','Battery Efuse B(1)','Adapter Efuse A(2)','RMDU Efuse R(2)','Solar Charge Efuse S(2)','PSE1 Efuse','PSE2 Efuse','PSE3 Efuse','PSE4 Efuse','MPPT Current (mA)','MPPT Voltage (mV)','PSE1 Output Power (W)','PSE2 Output Power (W)','PSE3 Output Power (W)','PSE4 Output Power (W)','Adapter Outage Detected']
 BAT=['LID','BMSID','HW Version','SW Version','Cycle Count','SOC','SOH','Pack Voltage','Pack Current','Minimum Cell Voltage','Maximum Cell Voltage','Minimum Cell Temperature','Maximum Cell Temperature','Battery Charging Status']
 class DataError(ValueError): pass
 class Abort(Exception): pass
+class HttpReadError(DataError):
+ def __init__(self,path,status):
+  self.status=status;super().__init__(f"GET {path} HTTP {status} after home login")
+class RecoveryBlocked(DataError): pass
 
 def atomic_json(path,data):
  path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -30,10 +34,17 @@ def validate_settings(s):
  if not (0<=s['soc_min']<s['soc_max']<=100 and 0<=s['soh']<=100 and 0<s['pack_min']<=s['pack_max'] and 0<s['cell_min']<s['cell_max'] and 0<=s['pse_min']<=s['pse_max']):raise DataError('Invalid limits')
  for k in ('shutdown_wait','operator_wait'):
   if not 1<=s[k]<=600 or int(s[k])!=s[k]:raise DataError(k)
+ for k,lo,hi in [('recovery_threshold',10,120),('ping_count',1,4),('recovery_attempts',1,3)]:
+  if not lo<=s[k]<=hi or int(s[k])!=s[k]:raise DataError(k)
  return dict(s)
 
 def load_settings(path):
- return validate_settings(json.loads(Path(path).read_text(encoding='utf-8'))) if Path(path).exists() else dict(DEFAULTS)
+ if not Path(path).exists():return dict(DEFAULTS)
+ s=json.loads(Path(path).read_text(encoding='utf-8'))
+ # Only migrate known prior schema; never silently replace missing production limits.
+ added={'recovery_threshold','ping_count','recovery_attempts'}
+ if isinstance(s,dict) and set(s)==set(DEFAULTS)-added:s={**s,**{k:DEFAULTS[k] for k in added}}
+ return validate_settings(s)
 
 def valid_sn(s):return bool(re.fullmatch(r'[A-Za-z0-9]{15}',s) and re.search('[A-Za-z]',s) and re.search('[0-9]',s))
 def mac(s):
