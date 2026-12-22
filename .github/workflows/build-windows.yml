@@ -1,0 +1,20 @@
+name: Build OPH4941 FQC Windows
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q core.py engine.py web_client.py records.py main.py gui_diagnostics.py
+      - run: python -m pytest -q
+      - run: python release_gate.py
+      - run: python -m PyInstaller --clean --noconfirm OPH4941_FQC.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OPH4941_FQC_V1.0.14_Windows
+          path: dist/OPH4941_FQC_V1.0.14.exe
+          if-no-files-found: error
