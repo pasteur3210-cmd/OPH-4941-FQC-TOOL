@@ -241,7 +241,7 @@ class Engine:
     self.row('MAC range','Production range required','Not provided (engineering sample)','RECORD')
    self.eq('FW',d['Firmware Version'],self.meta['FW']);self.row('MCU FW','Record only',d['MCU FW Version'],'RECORD')
    self.c.check_maps()
-   self.step('LTE / SIM');lte,sim=lte_states(d);self.summary.update({'LTE Module':lte,'SIM Card':sim,'IMEI':d.get('LTE Module (IMEI)',''),'ICCID':d.get('SIM ICCID','')});self.row('LTE Module','Record only',lte,'RECORD');self.row('SIM Card','Record only',sim,'RECORD')
+   self.step('LTE / SIM');lte,sim=lte_states(d);self.summary.update({'LTE Module':lte,'SIM Card':sim,'IMEI':d.get('LTE Module (IMEI)',''),'ICCID':d.get('SIM ICCID','')});self.eq('LTE Module',lte,'Detected');self.eq('SIM Card',sim,'Detected')
    self.step('Initial Power')
    m=self.read('Initial MPS',self.c.mps)
    initial_ok=False

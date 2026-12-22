@@ -1,3 +1,8 @@
+## V1.0.13
+- Require positive existing LTE and SIM detection; any other status fails release, while safe independent stages and guarded shutdown continue.
+- Add text-preserved LTE IMEI and SIM ID (ICCID) to Summary, Detail Identity, Master; rebuild historical Master without changing historical test outcomes.
+- No changes to network/GNSS judgment, web reads, delays, thresholds or power control.
+
 ## V1.0.12
 - Bounded read-only Ping/session/login/identity/status refresh recovery on stale action or HTTP 401/read failures. Fresh two-sample criteria, STOP and single shutdown POST retained.
 - Recovery settings migrate from prior config without changing limits. Recovery diagnostics and GUI status.

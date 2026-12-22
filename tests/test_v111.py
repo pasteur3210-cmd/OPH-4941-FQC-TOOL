@@ -44,13 +44,13 @@ def test_master_migration_and_duplicate_id(tmp_path):
  assert oldrow['Test Start Time'] is None and oldrow['Test Duration (sec)'] is None
  assert oldrow['Test End Time'] and oldrow['Overall Result']==old['overall']
 
-def test_lte_record_only_no_network_or_gnss_judgment():
+def test_lte_hardware_judgment_no_network_or_gnss_judgment():
  class LTE(Fake):
   def system(self):
    d=super().system();d.update({'LTE Module (IMEI)':'123456789012345','SIM ICCID':'12345678901234567890','LTE IPv4 Address':'N/A','LTE IPv6 Address':'N/A','GNSS Location':'Not fixed now'});return d
  r,_,_=run(LTE())
  assert r['overall']=='PASS'
- assert [x['result'] for x in r['rows'] if x['stage']=='LTE / SIM']==['RECORD','RECORD']
+ assert [x['result'] for x in r['rows'] if x['stage']=='LTE / SIM']==['PASS','PASS']
  assert r['summary']['LTE Module']==r['summary']['SIM Card']=='Detected'
  assert next(x for x in r['snapshots'] if x['name']=='System')['data']['GNSS Location']=='Not fixed now'
 

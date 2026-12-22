@@ -18,6 +18,8 @@ def sheet(wb,name,headers,rows):
  for r in ws.iter_rows(min_row=2):
   for c in r:
    c.alignment=Alignment(vertical='top',wrap_text=True)
+   if ws.cell(1,c.column).value in ('LTE IMEI','SIM ID (ICCID)') or (ws.cell(1,1).value=='Parameter' and c.column==2 and ws.cell(c.row,1).value in ('LTE IMEI','SIM ID (ICCID)')):
+    c.number_format='@'
    if c.value=='SKIP':c.font=Font(bold=True,color='735A0A');c.fill=PatternFill('solid',fgColor='FFF1CF')
    if c.value in ('PASS','FAIL','ERROR','INCOMPLETE'):
     c.font=Font(bold=True,color='17643B' if c.value=='PASS' else '9C2525');c.fill=PatternFill('solid',fgColor='E2F0E6' if c.value=='PASS' else 'FCE8E6')
@@ -57,9 +59,15 @@ def numeric_measurement(value,unit=''):
  try:return float(value.removesuffix(unit).strip())
  except ValueError:return value
 
+def identifier(value,lengths):
+ # Only actual numeric identifiers belong in identifier fields; raw Web values
+ # (including absence/status strings) remain in JSON and the detail snapshots.
+ value=str(value or '').strip()
+ return value if len(value) in lengths and re.fullmatch(r'[0-9]+',value) else ''
+
 def summary_data(r):
  m=r['meta'];s=r['summary']
- d={'Test End Time':display_time(r.get('end_time') or r.get('time')),'PO':m.get('po',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'Overall Result':r['overall'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'Test Start Time':display_time(r.get('start_time')),'Test Duration (sec)':r.get('duration_sec',''),'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN (BMSID)':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'SIM Card':s.get('SIM Card','')}
+ d={'Test End Time':display_time(r.get('end_time') or r.get('time')),'PO':m.get('po',''),'DUT SN':m['sn'],'DUT MAC':m['mac'],'Overall Result':r['overall'],'Program Version':r['version'],'Product':'OPH-4941','Mode':'Engineering sample' if m.get('engineering_sample') else 'Production','Operator':m.get('operator',''),'Test Start Time':display_time(r.get('start_time')),'Test Duration (sec)':r.get('duration_sec',''),'FW':s.get('FW',''),'MCU FW':s.get('MCU FW',''),'Ethernet Speed':s.get('Ethernet Speed',''),'Battery SN (BMSID)':s.get('Battery SN',''),'Battery SOC':s.get('Battery SOC',''),'Battery SOH':s.get('Battery SOH',''),'LTE Module':s.get('LTE Module',''),'LTE IMEI':identifier(s.get('IMEI'),(15,)),'SIM Card':s.get('SIM Card',''),'SIM ID (ICCID)':identifier(s.get('ICCID'),(19,20))}
  for k in MPS[16:20]:d[k]=numeric_measurement(measured(r,'PSE Output',k))
  for k in ('Pack Voltage','Minimum Cell Voltage','Maximum Cell Voltage'):d['Battery '+k+' (mV)']=numeric_measurement(measured(r,'Battery Inspection',k),'mV')
  if tuple(map(int,r['version'].split('.'))) >= (1,0,10):

@@ -1,6 +1,12 @@
-# OPH-4941 FQC Test Tool V1.0.12
+# OPH-4941 FQC Test Tool V1.0.13
 
-## V1.0.12 — automatic read-only recovery
+## V1.0.13 — LTE/SIM hardware inspection and traceability
+- Both LTE Module and SIM Card must report Detected to pass. Not Detected, Unknown and Unable to Check are FAIL (not verified); safe independent stages continue, including guarded shutdown. Existing detection rules and Web requests are unchanged.
+- LTE IMEI and SIM ID (ICCID) are independent text fields in Summary, Detail Identity and Master. Valid numeric identifiers are preserved exactly, including leading zeros. Missing/non-identifier responses produce blank ID cells; raw responses remain in JSON and detail snapshots. Legacy usb0 Connected can PASS LTE even when IMEI is unavailable.
+- Rebuilding Master uses historical JSON identifiers where available and preserves historical judgments, versions and overall results. Existing per-test workbooks are not silently rewritten.
+- No LTE registration, IP connectivity, GNSS fix, new wait or LTE activation. Other limits, auto recovery and controls remain unchanged.
+
+## V1.0.12 — automatic read-only recovery (retained)
 - Battery Enable, Door close, Solar removal and AC removal: after 40 s without a verified target or on HTTP 401 / 3 consecutive read errors, perform read-only recovery (ping 4 packets, new HTTP session, login, identity SN/MAC, mapping pages, fresh readback). Ping success is not PASS. No POST in recovery; never reuse unverified session after failed recovery.
 - Two recovery attempts per action by default; if still unverified after the next threshold, terminate ERROR/HOLD; do not continue dependent actions. HTTP/ICMP operation latency adds to elapsed time. STOP checked between operations; original Enter manual readback is retained. Two consecutive fresh matching samples required, including after reconnect. Existing supply guards remain.
 - Settings adds recovery threshold (10–120 s), ping count (1–4) and maximum attempts (1–3). V1.0.11 settings migrate without changing approved values; existing file not overwritten until Save Settings. Operator reminder is unchanged.
@@ -8,7 +14,7 @@
 - Based on V1.0.11 2026-12-21 record: repeated Battery NO; 401 at attempts 146 and 148. Root cause not proven. Physical validation required.
 
 ## V1.0.11 — previous release (supersedes earlier reporting/UI notes)
-- No 10-minute PSE load hold; 30–40 W inclusive remains the default. LTE/SIM stays RECORD only; IMEI/ICCID and IPv4/IPv6/GNSS snapshots are retained. No LTE connection or GNSS judgment.
+- No 10-minute PSE load hold; 30–40 W inclusive remains the default. LTE/SIM hardware detection is judged in V1.0.13; IMEI/ICCID and IPv4/IPv6/GNSS snapshots are retained. No LTE connection or GNSS judgment.
 - PO remains; Test ID, MO, BOM and Customer removed from all new report views and rebuilt master. UUID stays in JSON, logs and folder suffix for deduplication. Legacy production TXT keys are ignored; existing report pairs are not silently rewritten.
 - Master and summary show start/end wall-clock time and monotonic duration for new tests, PSE 1–4 measured power and battery voltage values from the judged rows, and Battery SN (BMSID). Historical start/duration remain blank when unavailable. No rejudgment of historical records; use Test Records > Repair Records / Rebuild Master to regenerate the cumulative report.
 - Shorter operator prompts retain source/fixture requirements. Overview prioritizes 12 visible stages at normal window size; scroll available at small windows. Battery Shutdown display uses OFF / ON/OFF PSE statuses. The existing late battery/BMSID read also verifies Door released = OPENED, without adding a prompt, control command or fixed delay.
@@ -16,7 +22,7 @@
 Engineering verification release — not yet approved for production release.
 
 ## Build on GitHub (Windows EXE)
-Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.12.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
+Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.13.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
 
 For source testing: `python -m pip install -r requirements.txt`, `python -m pytest -q`, `python main.py`. `python tests/gui_smoke.py` requires a graphical desktop and uses a simulated DUT; on Linux use `xvfb-run -a python tests/gui_smoke.py`.
 
@@ -30,7 +36,7 @@ For source testing: `python -m pip install -r requirements.txt`, `python -m pyte
 
 ## Known validation gaps
 - Full Windows EXE build, Windows CIM query implementation, DUT HTTP auth/session/POST, actual 10 s wait and all four loaded ports require onsite validation. V1.0.0 field record confirms automated Windows route/speed PASS. V1.0.6 login is tested against a local HTTP server, not the physical DUT.
-- Installed LTE screenshot uses legacy `LTE Module (usb0) = Connected`; newer HTML uses IMEI. No SIM ICCID in legacy screenshot; report Unknown instead of inferring presence from GNSS or IPv4. LTE/SIM is record-only pending formal BOM and live installed sample. No LTE activation.
+- Installed LTE screenshot uses legacy `LTE Module (usb0) = Connected`; newer HTML uses IMEI. No SIM ICCID in legacy screenshot; report Unknown instead of inferring presence from GNSS or IPv4. Under V1.0.13, Unknown is FAIL; legacy pages lacking ICCID cannot establish SIM detection. V1.0.12 field record confirmed both identifiers; V1.0.13 physical validation remains pending. No LTE activation.
 - Lot ranges must be provided by authorized production personnel; no MAC jump/allocation-count rule. SN uses fixed 15-character uppercase ASCII alphanumeric ordering; MAC is a normalized 48-bit hexadecimal number. Both endpoints are inclusive. Exact identity matching remains independent. Engineering mode can omit all four range fields, but never releases PASS. Production TXT is simplified and no active-lot persistence across restart. No settings access control or multi-process record lock; use authorized operator/single instance.
 - Pack upper limit 54150 mV is user-specified, differs from Datasheet 54000 mV. Four 30–40 W outputs total 120–160 W, versus stated adapter 120 W. Confirm approved fixture and limits before MP. Program reads Web telemetry, does not apply voltage, test switch time, prove physical load or perform throughput measurement.
 - No GNSS fix or LTE registration required. Optional parameters not approved remain RECORD only. Other system fields with unsupported JavaScript are recorded as UNKNOWN/UNPARSED.

@@ -8,6 +8,9 @@ from records import persist,rebuild_master
 from openpyxl import load_workbook
 F=Path(__file__).parent/'fixtures'
 def raw(n):return (F/(n+'.txt')).read_text(encoding='utf-8')
+def installed_system_html():
+ # Synthetic installed-module variant; original no-module capture stays intact.
+ return raw('system').replace('>No device</td>','>123456789012345</td>',1).replace('>No LTE module</td>','>01234567890123456789</td>',1)
 def mp(n):return parse_mps(raw(n))
 def bt(n):return parse_battery(raw(n))
 SN='OPH494100000001';MAC='3872C0112233'; META=dict(ip='192.168.1.1',sn=SN,mac=MAC,operator='QA',po='PO',FW='OPH-4941_R0.0.16p6',sn_start='OPH494100000000',sn_end='OPH494199999999',mac_start='3872C0112200',mac_end='3872C01122FF')
@@ -56,7 +59,7 @@ def test_bad_net(change):
 class Fake:
  def __init__(self,actual=False,change=None):self.stage=0;self.bcalls=0;self.door_closed=False;self.post=0;self.actual=actual;self.change=change or {};self.system_calls=0
  def system(self):
-  self.system_calls+=1;d=parse_system(raw('system'));d['Serial Number']=self.change.get('sn',SN);return d
+  self.system_calls+=1;d=parse_system(installed_system_html());d['Serial Number']=self.change.get('sn',SN);return d
  def check_maps(self):pass
  def mps(self):
   names=['initial','initial','enabled','solar_removed','ac_removed','shutdown'];name=names[self.stage];d=mp('enabled' if self.stage in (3,4) else 'shutdown' if self.stage==5 else name)

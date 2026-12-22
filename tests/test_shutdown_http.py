@@ -7,7 +7,7 @@ import pytest
 from core import DEFAULTS, DataError
 from engine import Engine
 from web_client import WebClient
-from test_regression import raw, SN, MAC, META, NET
+from test_regression import raw, installed_system_html, SN, MAC, META, NET
 
 @pytest.fixture
 def dut():
@@ -28,7 +28,7 @@ def dut():
    # Replace only the literal SN field, not the MAC.
    if self.path=='/status.htm':
     from core import parse_system
-    body=raw('system')
+    body=installed_system_html()
     import re
     body=re.sub(r'(Serial Number.*?)(3872c0112233)',lambda m:m[1]+SN,body,count=1,flags=re.S)
     assert parse_system(body)['Serial Number']==SN
