@@ -1,3 +1,7 @@
+## V1.0.14
+- Recognize field response SIM not inserted as Not Detected instead of Unknown; both remain FAIL. No other functional changes.
+- Preserve layout, web requests, power flow, reporting, limits and historical records.
+
 ## V1.0.13
 - Require positive existing LTE and SIM detection; any other status fails release, while safe independent stages and guarded shutdown continue.
 - Add text-preserved LTE IMEI and SIM ID (ICCID) to Summary, Detail Identity, Master; rebuild historical Master without changing historical test outcomes.

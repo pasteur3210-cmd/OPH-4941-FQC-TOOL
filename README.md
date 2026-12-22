@@ -1,6 +1,11 @@
-# OPH-4941 FQC Test Tool V1.0.13
+# OPH-4941 FQC Test Tool V1.0.14
 
-## V1.0.13 — LTE/SIM hardware inspection and traceability
+## V1.0.14 — SIM absence display correction
+- Field telemetry from V1.0.13 returned `SIM not inserted`. The existing detector now reports Not Detected rather than Unknown for this exact response (case-insensitive and trimmed).
+- Both states remain FAIL. No change to UI layout, workflow, timing, Web reads, judgment thresholds, report columns, historical records or power control. No LTE connectivity or GNSS judgment.
+- V1.0.13 field tests verified all three hardware combinations and successful Battery auto recovery. Complete tests also had PSE values outside 30–40 W; correct the approved fixture/load and confirm production SOC limits before release. Capture SOP screenshots from V1.0.14 on the actual Windows station.
+
+## V1.0.13 — LTE/SIM hardware inspection and traceability (retained)
 - Both LTE Module and SIM Card must report Detected to pass. Not Detected, Unknown and Unable to Check are FAIL (not verified); safe independent stages continue, including guarded shutdown. Existing detection rules and Web requests are unchanged.
 - LTE IMEI and SIM ID (ICCID) are independent text fields in Summary, Detail Identity and Master. Valid numeric identifiers are preserved exactly, including leading zeros. Missing/non-identifier responses produce blank ID cells; raw responses remain in JSON and detail snapshots. Legacy usb0 Connected can PASS LTE even when IMEI is unavailable.
 - Rebuilding Master uses historical JSON identifiers where available and preserves historical judgments, versions and overall results. Existing per-test workbooks are not silently rewritten.
@@ -22,7 +27,7 @@
 Engineering verification release — not yet approved for production release.
 
 ## Build on GitHub (Windows EXE)
-Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.13.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
+Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.14.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
 
 For source testing: `python -m pip install -r requirements.txt`, `python -m pytest -q`, `python main.py`. `python tests/gui_smoke.py` requires a graphical desktop and uses a simulated DUT; on Linux use `xvfb-run -a python tests/gui_smoke.py`.
 
@@ -36,7 +41,7 @@ For source testing: `python -m pip install -r requirements.txt`, `python -m pyte
 
 ## Known validation gaps
 - Full Windows EXE build, Windows CIM query implementation, DUT HTTP auth/session/POST, actual 10 s wait and all four loaded ports require onsite validation. V1.0.0 field record confirms automated Windows route/speed PASS. V1.0.6 login is tested against a local HTTP server, not the physical DUT.
-- Installed LTE screenshot uses legacy `LTE Module (usb0) = Connected`; newer HTML uses IMEI. No SIM ICCID in legacy screenshot; report Unknown instead of inferring presence from GNSS or IPv4. Under V1.0.13, Unknown is FAIL; legacy pages lacking ICCID cannot establish SIM detection. V1.0.12 field record confirmed both identifiers; V1.0.13 physical validation remains pending. No LTE activation.
+- Installed LTE screenshot uses legacy `LTE Module (usb0) = Connected`; newer HTML uses IMEI. No SIM ICCID in legacy screenshot; report Unknown instead of inferring presence from GNSS or IPv4. Under V1.0.13, Unknown is FAIL; legacy pages lacking ICCID cannot establish SIM detection. V1.0.12 and V1.0.13 field records confirmed both identifiers; V1.0.14 physical validation remains pending. No LTE activation.
 - Lot ranges must be provided by authorized production personnel; no MAC jump/allocation-count rule. SN uses fixed 15-character uppercase ASCII alphanumeric ordering; MAC is a normalized 48-bit hexadecimal number. Both endpoints are inclusive. Exact identity matching remains independent. Engineering mode can omit all four range fields, but never releases PASS. Production TXT is simplified and no active-lot persistence across restart. No settings access control or multi-process record lock; use authorized operator/single instance.
 - Pack upper limit 54150 mV is user-specified, differs from Datasheet 54000 mV. Four 30–40 W outputs total 120–160 W, versus stated adapter 120 W. Confirm approved fixture and limits before MP. Program reads Web telemetry, does not apply voltage, test switch time, prove physical load or perform throughput measurement.
 - No GNSS fix or LTE registration required. Optional parameters not approved remain RECORD only. Other system fields with unsupported JavaScript are recorded as UNKNOWN/UNPARSED.
