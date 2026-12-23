@@ -72,6 +72,8 @@ def summary_data(r):
  for k in ('Pack Voltage','Minimum Cell Voltage','Maximum Cell Voltage'):d['Battery '+k+' (mV)']=numeric_measurement(measured(r,'Battery Inspection',k),'mV')
  if tuple(map(int,r['version'].split('.'))) >= (1,0,10):
   d.update({'SN Start':m.get('sn_start',''),'SN End':m.get('sn_end',''),'MAC Start':m.get('mac_start',''),'MAC End':m.get('mac_end','')})
+ if m.get('lot_plan'):
+  p=m['lot_plan'];d.update({'Lot ID':p['lot_id'],'Lot Quantity':p['lot_quantity'],'Standard Sample Qty':p['standard_sample'],'Required Sample Qty':p['required_sample'],'Sampling Mode':p['sampling_mode'],'Sampling Reference':p['sampling_reference']})
  d.update(stage_results(r));d['Failure Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual']+' (expected '+x['expected']+')' for x in r['rows'] if x['result'] in ('FAIL','ERROR','INCOMPLETE'));d.update({k+' Count':v for k,v in result_counts(r['rows']).items()});d['Skip Summary']='; '.join(x['stage']+' / '+x['item']+': '+x['actual'] for x in r['rows'] if x['result']=='SKIP');return d
 
 def detail_rows(r):
@@ -81,31 +83,60 @@ def write_pair(r,directory):
  d=summary_data(r);w=Workbook();sheet(w,'Summary',['Parameter','Value'],list(d.items()));save(w,directory/'Test_Record_Summary.xlsx')
  w=Workbook();sheet(w,'Identity',['Parameter','Value'],list(d.items()));sheet(w,'Judgments',['Stage','Item','Expected','Actual','Result','Time'],[[x[k] for k in ('stage','item','expected','actual','result','time')] for x in r['rows']]);sheet(w,'Web and PC Snapshots',['Stage','Source','Time','Parameter','Value'],detail_rows(r));sheet(w,'Settings',['Setting','Value'],list(r['settings'].items()));save(w,directory/'Detail_Check_Info.xlsx')
 
-def rebuild_master(root):
+def rebuild_master(root,candidate=None):
  data=[];ids=set()
  for p in sorted(Path(root).glob('*/result.json')):
   r=json.loads(p.read_text(encoding='utf-8'))
+  if candidate is not None and r['id']==candidate['id']:r=candidate
   if r.get('record_state')!='complete':continue
   if r['id'] in ids:continue
   ids.add(r['id']);data.append(summary_data(r))
- if not data:return
+ if not data:
+  target=Path(root)/'FQC_Master_Record.xlsx'
+  if target.exists():
+   w=Workbook();sheet(w,'All Tests',['Test End Time','PO','DUT SN','DUT MAC','Overall Result','Program Version'],[]);save(w,target)
+  return
  w=Workbook();keys=list(dict.fromkeys(k for d in data for k in d));sheet(w,'All Tests',keys,[[d.get(k,'') for k in keys] for d in data]);save(w,Path(root)/'FQC_Master_Record.xlsx')
+
+def rebuild_lots(root,candidate=None):
+ from lot_tracking import all_plans,history,progress
+ plans=all_plans(root)
+ if not plans:return
+ records=history(root);records=[candidate if candidate is not None and r['id']==candidate['id'] else r for r in records];w=Workbook();data=[];units=[]
+ for p in plans:
+  s=progress(p,records)
+  data.append([p['po'],p['lot_id'],p['lot_quantity'],p['standard_sample'],p['required_sample'],p['sampling_mode'],p['sampling_reference'],s['completed'],s['passed'],s['failed'],s['remaining'],s['retests'],s['errors'],s['status'],display_time(s['first']),display_time(s['last'])])
+  for u in s['units'].values():units.append([p['po'],p['lot_id'],u['sn'],u['mac'],u['attempts'],u['first_result'],u['latest_result'],u['result'] or 'NOT COUNTED',u['fail_seen']])
+ sheet(w,'Lots',['PO','Lot ID','Lot Quantity','Standard Sample Qty','Required Sample Qty','Sampling Mode','Sampling Reference','Completed Qty','PASS Qty','FAIL Qty','Remaining Qty','Retest Attempts','Invalid Attempts','Inspection Status','Start Time','Last Test Time'],data)
+ sheet(w,'Units',['PO','Lot ID','SN','MAC','Attempts','First Completed Result','Latest Result','Counted Result','FAIL Seen'],units)
+ save(w,Path(root)/'FQC_Lot_Summary.xlsx')
+
+def write_logs(r,directory):
+ for filename in ('execution.log','test.log','debug.log'):
+  with (directory/filename).open('w',encoding='utf-8') as f:
+   f.write(f'OPH-4941 V{VERSION} | {r["id"]} | {r["overall"]}\n')
+   for x in r['rows']:f.write(' | '.join(str(x[k]) for k in ('time','stage','item','expected','actual','result'))+'\n')
+   if filename=='debug.log':f.write(json.dumps(r['snapshots'],ensure_ascii=False,indent=2))
 
 def persist(root,r):
  root=Path(root);r['id']=uuid.uuid4().hex;r['time']=dt.datetime.now().astimezone().isoformat(timespec='seconds');sn=re.sub('[^A-Za-z0-9_-]','_',r['meta']['sn'])[:32];directory=root/(sn+'_'+dt.datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+r['id'][:8]);directory.mkdir(parents=True)
  r['record_state']='pending';atomic_json(directory/'result.json',r);atomic_json(directory/'settings_snapshot.json',r['settings'])
  try:
-  write_pair(r,directory);r['record_state']='complete';atomic_json(directory/'result.json',r);rebuild_master(root)
+  write_pair(r,directory);write_logs(r,directory)
+  # Keep the authoritative JSON pending until both aggregate exports succeed.
+  candidate=dict(r,record_state='complete');rebuild_master(root,candidate);rebuild_lots(root,candidate)
+  r['record_state']='complete';atomic_json(directory/'result.json',r)
  except Exception as e:
   r['record_state']='pending';r['overall']='ERROR';r['rows'].append(dict(stage='Record',item='File save',expected='Complete',actual=type(e).__name__,result='ERROR',time=r['time']));atomic_json(directory/'result.json',r)
   try:write_pair(r,directory)
   except Exception:pass
- finally:
-  for filename in ('execution.log','test.log','debug.log'):
-   with (directory/filename).open('w',encoding='utf-8') as f:
-    f.write(f'OPH-4941 V{VERSION} | {r["id"]} | {r["overall"]}\n')
-    for x in r['rows']:f.write(' | '.join(str(x[k]) for k in ('time','stage','item','expected','actual','result'))+'\n')
-    if filename=='debug.log':f.write(json.dumps(r['snapshots'],ensure_ascii=False,indent=2))
+  # If an aggregate write failed after the other succeeded, remove this pending
+  # record from the successfully writable aggregate; locked files are repaired later.
+  for rebuild in (rebuild_master,rebuild_lots):
+   try:rebuild(root)
+   except Exception:pass
+  try:write_logs(r,directory)
+  except Exception:pass
  return directory
 
 def repair_records(root):
@@ -117,9 +148,12 @@ def repair_records(root):
   r['overall']='ERROR'
   if not any(x['stage']=='Record' and x['result']=='ERROR' for x in r['rows']):r['rows'].append(dict(stage='Record',item='Recovered interrupted record',expected='Complete',actual='Recovered; retest required',result='ERROR',time=r['time']))
   atomic_json(p,r);write_pair(r,p.parent);r['record_state']='complete';atomic_json(p,r);repaired.append(p)
- try:rebuild_master(root)
+ try:rebuild_master(root);rebuild_lots(root)
  except Exception:
   for p in repaired:
    r=json.loads(p.read_text(encoding='utf-8'));r['record_state']='pending';atomic_json(p,r)
+  for rebuild in (rebuild_master,rebuild_lots):
+   try:rebuild(root)
+   except Exception:pass
   raise
  return len(repaired)

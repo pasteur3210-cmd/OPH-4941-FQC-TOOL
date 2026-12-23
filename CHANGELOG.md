@@ -1,3 +1,13 @@
+## V1.0.16 — 2026-12-23
+- Company sampling quantity lookup with arrows, manual override validation and QA confirmation, per-PO/Lot locked plan and persisted sample progress.
+- Prevent duplicate count and identity collisions; retain fail evidence, invalid attempts and old records; no lot Ac/Re disposition.
+- Selected tabs, corporate icon, scrollable Production Data and new lot summary workbook. Original engine and web client unchanged.
+
+## V1.0.15 — 2026-12-22
+- Read-only boot readiness before Step 01: valid Ethernet route/link, diagnostic Ping, fresh authenticated System and MPS reads, two consecutive matching identities.
+- Retry after 3 s; startup deadline 120 s; on timeout ERROR/HOLD with all formal items SKIP. STOP works while waiting. No early controls or new acceptance limits.
+- Keep 12 stages, GUI layout, Excel column structure, production settings and all existing safety controls. Record readiness progress and elapsed time in snapshots and logs.
+
 ## V1.0.14
 - Recognize field response SIM not inserted as Not Detected instead of Unknown; both remain FAIL. No other functional changes.
 - Preserve layout, web requests, power flow, reporting, limits and historical records.

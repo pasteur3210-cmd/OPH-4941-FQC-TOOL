@@ -16,9 +16,14 @@ class WebClient:
  def _read(self,path,anonymous=False):
   # Explicitly suppress Basic auth for the initial challenge, not subsequent reads.
   kw={'auth':lambda req:req} if anonymous else {}
-  r=self.session.get(self.base+path,timeout=(4,8),allow_redirects=False,headers={'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'},**kw)
+  timeout=(4,8)
+  guard=getattr(self,'_boot_guard',None)
+  if guard:
+   remaining=guard();timeout=(min(4,remaining/2),min(8,remaining/2))
+  r=self.session.get(self.base+path,timeout=timeout,allow_redirects=False,headers={'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'},**kw)
   if len(self.login_trace)<100 or (r.status_code!=200 and len(self.login_trace)<500):
    self.login_trace.append({'time':dt.datetime.now().astimezone().isoformat(timespec='seconds'),'path':path,'http':r.status_code,'anonymous':anonymous,'basic_challenge':r.headers.get('WWW-Authenticate','').lower().startswith('basic'),'session_cookie':any(c.name=='sessionid' for c in self.session.cookies)})
+  if guard:guard()
   return r
  def login(self):
   if self.logged_in:return
@@ -47,6 +52,28 @@ class WebClient:
   verify_mapping(self.get('/rrph_select.htm'),MPS_IDS);verify_mapping(self.get('/rrph_battery.htm'),BAT_IDS)
  def mps(self):return parse_mps(self.get('/rrph_select_status.htm'))
  def battery(self):return parse_battery(self.get('/rrph_battery_status.htm'))
+ def boot_probe(self,check,progress):
+  # A fresh read-only session per attempt; ping is evidence only (ICMP may be blocked).
+  # Never call shutdown, battery activation, or any POST from the readiness probe.
+  remaining=check();progress('Ping DUT','Checking')
+  try:
+   p=subprocess.run(['ping.exe','-n','1','-w','1000',self.host],capture_output=True,
+     timeout=min(3,remaining),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+   raw=p.stdout.decode('ascii',errors='ignore') if isinstance(p.stdout,bytes) else str(p.stdout)
+   ping=f"{len(re.findall(r'(?i)TTL\s*=',raw))}/1 replies"
+  except (OSError,subprocess.TimeoutExpired) as e:ping='Unavailable: '+type(e).__name__
+  check();progress('Ping DUT',ping)
+  self.session.close();self._new_session();self._boot_guard=check
+  try:
+   progress('Web session','Authenticating')
+   self.login();check()
+   d=self.system();check()
+   # Allow actual identity/firmware mismatch to be judged by the existing System step.
+   mm=mac(d['MAC Address'])
+   self.check_maps();check()
+   self.mps();check()
+   return {'sn':d['Serial Number'],'mac':mm}
+  finally:self._boot_guard=None
  def recover_session(self,sn,expected_mac,ping_count,check_stop,progress):
   # Read-only recovery. The ping result is evidence, never an acceptance gate.
   check_stop();progress('Ping DUT', 'RUNNING')
@@ -120,12 +147,12 @@ def net_eval(d):
  if 'ReceiveBps' in d and (type(d['ReceiveBps']) not in (int,float) or not math.isfinite(d['ReceiveBps']) or d['ReceiveBps']<0):raise DataError('Invalid receive speed')
  return (d.get('OperationalStatus')==1 if 'OperationalStatus' in d else d.get('Status')=='Up') and d['SpeedBps']==100000000 and d.get('ReceiveBps',d['SpeedBps'])==100000000
 
-def ethernet(host):
+def ethernet(host,timeout=25):
  host=str(ipaddress.IPv4Address(host))
  # Use CIM numeric transmit/receive speeds rather than localized display strings.
  script=r'''$ErrorActionPreference='Stop'; $r=@(Find-NetRoute -RemoteIPAddress 'HOST'); $ip=@($r | Where-Object {$_.IPAddress}); $route=@($r | Where-Object {$_.DestinationPrefix}); if($ip.Count -ne 1 -or $route.Count -ne 1 -or $ip[0].InterfaceIndex -ne $route[0].InterfaceIndex){throw 'Ambiguous DUT route'}; $a=@(Get-NetAdapter -Physical | Where-Object {$_.InterfaceIndex -eq $ip[0].InterfaceIndex}); if($a.Count -ne 1){throw 'Physical adapter not found'}; $a=$a[0]; $c=Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter | Where-Object {$_.InterfaceIndex -eq $a.InterfaceIndex}; if(@($c).Count -ne 1){throw 'CIM adapter not found'}; $speed=$c.TransmitLinkSpeed; if($null -eq $speed){throw 'Speed missing'}; [pscustomobject]@{Name=$a.Name;InterfaceIndex=$a.InterfaceIndex;IPAddress=$ip[0].IPAddress;NextHop=$route[0].NextHop;DestinationPrefix=$route[0].DestinationPrefix;Status=[string]$a.Status;MediaType=[string]$a.MediaType;IfType=[int]$c.InterfaceType;OperationalStatus=[int]$c.InterfaceOperationalStatus;SpeedBps=[long]$speed;ReceiveBps=[long]$c.ReceiveLinkSpeed}|ConvertTo-Json -Compress'''.replace('HOST',host)
  script='[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; '+script
- p=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],capture_output=True,timeout=25,encoding='utf-8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+ p=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],capture_output=True,timeout=timeout,encoding='utf-8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
  if p.returncode:raise DataError('PowerShell route/adapter query failed')
  d=json.loads(p.stdout);net_eval(d)
  try:

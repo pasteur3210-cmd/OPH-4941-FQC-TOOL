@@ -104,14 +104,14 @@ def test_shutdown_http_end_to_end(dut,mode,expected):
  r,waits,prompts=run_http(dut)
  assert dut.context_ok and dut.posts==1 and dut.post_battery_reads==0
  assert r['overall']==expected, r['rows'][-6:]
- assert waits[:5]==[1]*4+[10]
+ assert waits[:6]==[3]+[1]*4+[10]
  assert prompts==['CHECK BATTERY ON','CHECK DOOR CLOSED','CHECK SOLAR REMOVAL','CHECK AC REMOVAL']
  assert dut.solar_removed and dut.ac_removed
- assert len(waits)=={'success':5,'delayed':7,'ignored':25}[mode]
+ assert len(waits)=={'success':6,'delayed':8,'ignored':26}[mode]
  trace=[s['data'] for s in r['snapshots'] if s['name'].startswith('HTTP trace') and s['data'].get('method')=='POST']
  assert len(trace)==1 and trace[0]['http']==302 and trace[0]['redirect']=='Battery page'
  assert not any(x in str(trace) for x in ('local-session','FIXTURE_TOKEN','admin'))
- assert dut.gets.count('/rrph_battery.htm')==3 # mapping, fresh token, redirect reload
+ assert dut.gets.count('/rrph_battery.htm')==5 # mapping, fresh token, redirect reload
  assert next(x for x in r['rows'] if x['item']=='MCU FW')['result']=='RECORD'
 
 def test_original_request_shape_reproduces_302_no_shutdown(dut):
@@ -137,7 +137,7 @@ def test_field_source_switch_does_not_block_post(dut,source,tmp_path):
  assert pre['RMDU Power']==pre['Battery Power']=='YES'
  if source=='battery':assert pre['Adapter Efuse A(1)']=='NO' and pre['Battery Efuse B(1)']=='YES'
  assert pre['decision']=='allowed' and len([k for k in pre if k.endswith('Power')])==4
- assert waits==[1]*4+[10] and 'CHECK AC REMOVAL' in prompts
+ assert waits==[3]+[1]*4+[10] and 'CHECK AC REMOVAL' in prompts
  assert any(x['item']=='Shutdown request' and x['actual']=='POST HTTP 302' for x in r['rows'])
  assert any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
  from records import persist
@@ -157,7 +157,7 @@ def test_late_missing_presence_blocks_post(dut,index,key):
 def test_battery_off_efuse_not_a_judgment(dut):
  dut.source='battery';dut.bad_off_source=True
  r,waits,prompts=run_http(dut)
- assert r['overall']=='PASS' and dut.posts==1 and waits==[1]*4+[10]
+ assert r['overall']=='PASS' and dut.posts==1 and waits==[3]+[1]*4+[10]
  assert any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
  assert [x['item'] for x in r['rows'] if x['stage']=='Battery Shutdown' and 'Efuse' in x['item']]==['PSE1 Efuse','PSE2 Efuse','PSE3 Efuse','PSE4 Efuse']
 
@@ -169,7 +169,7 @@ def test_removal_fail_continues(dut,field,stage):
  assert any(x['stage']==stage and x['actual']=='YES' and x['result']=='FAIL' for x in r['rows'])
  assert any(x['stage']=='Battery Shutdown' and x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
  assert all(x['result']=='PASS' for x in r['rows'] if x['stage']=='Final Identity')
- assert waits==[1]*3+[10]
+ assert waits==[3]+[1]*3+[10]
 
 def test_rmdu_lost_during_solar_blocks_ac_and_post(dut):
  dut.lose_at_solar=True
@@ -189,5 +189,5 @@ def test_battery_active_ignored_shutdown_still_error(dut):
  dut.source='battery';dut.mode='ignored'
  r,waits,prompts=run_http(dut)
  assert dut.posts==1 and dut.context_ok and r['overall']=='ERROR'
- assert 'CHECK AC REMOVAL' in prompts and len(waits)==25
+ assert 'CHECK AC REMOVAL' in prompts and len(waits)==26
  assert not any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])

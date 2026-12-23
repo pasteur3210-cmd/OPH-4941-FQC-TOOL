@@ -22,11 +22,11 @@ class BMS(Fake):
 def test_late_bmsid(errors):
  f=BMS(10,errors);r,_,w=run(f)
  assert next(x['stage'] for x in r['rows'] if x['item']=='BMSID data availability')=='AC Removal'
- assert r['overall']=='PASS' and f.reads==11 and w==[1]*4+[2]*10+[10] and f.post==1
+ assert r['overall']=='PASS' and f.reads==11 and w==[3]+[1]*4+[2]*10+[10] and f.post==1
 @pytest.mark.parametrize('errors',[False,True])
 def test_bms_timeout_continues(errors):
  f=BMS(99,errors);r,_,w=run(f)
- assert r['overall']=='FAIL' and f.reads==16 and w==[1]*4+[2]*15+[10] and f.post==1
+ assert r['overall']=='FAIL' and f.reads==16 and w==[3]+[1]*4+[2]*15+[10] and f.post==1
  assert any(x['stage']=='AC Removal' and x['result']=='PASS' for x in r['rows'])
  assert next(x['result'] for x in r['rows'] if x['item']=='SOC')=='PASS'
 def test_multiple_fail_still_completes(tmp_path):
@@ -102,7 +102,7 @@ def test_bmsid_blank_early_valid_after_ac_removal(tmp_path):
    if self.stage<4:b['BMSID']=''
    return b
  f=EarlyBlank();r,_,w=run(f)
- assert r['overall']=='PASS' and w==[1]*4+[10] and f.post==1
+ assert r['overall']=='PASS' and w==[3]+[1]*4+[10] and f.post==1
  assert r['summary']['Battery SN']=='SIB4801526E1400'
  assert not any(x['item']=='BMSID data availability' for x in r['rows'] if x['stage']=='Battery Inspection')
  assert next(x['result'] for x in r['rows'] if x['item']=='BMSID data availability')=='PASS'

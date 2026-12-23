@@ -34,7 +34,7 @@ def test_lte_sim_judgment(fields,lte,sim,expected):
  r,f,w=run(LTEFake(fields))
  rows=[x for x in r['rows'] if x['stage']=='LTE / SIM']
  assert [(x['actual'],x['result']) for x in rows]==[(v,'PASS' if v=='Detected' else 'FAIL') for v in (lte,sim)]
- assert r['overall']==expected and f.post==1 and w==[1]*4+[10]
+ assert r['overall']==expected and f.post==1 and w==[3]+[1]*4+[10]
  assert flow_state('LTE / SIM',rows,None,True)[0]==expected
  assert any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
  assert all(x['result']=='PASS' for x in r['rows'] if x['stage']=='Final Identity')

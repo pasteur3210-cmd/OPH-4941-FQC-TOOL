@@ -28,7 +28,7 @@ def test_full_missing_sim_flow_and_excel(tmp_path):
  rows=[x for x in r['rows'] if x['stage']=='LTE / SIM']
  assert [(x['actual'],x['result']) for x in rows]==[('Detected','PASS'),('Not Detected','FAIL')]
  assert flow_state('LTE / SIM',rows,None,True)==('FAIL','SIM Card: Not Detected')
- assert r['overall']=='FAIL' and f.post==1 and w==[1]*4+[10]
+ assert r['overall']=='FAIL' and f.post==1 and w==[3]+[1]*4+[10]
  assert any(x['item']=='Battery OFF verification' and x['result']=='PASS' for x in r['rows'])
  assert all(x['result']=='PASS' for x in r['rows'] if x['stage']=='Final Identity')
  assert not any(x['result'] in ('ERROR','SKIP','INCOMPLETE') for x in r['rows'])

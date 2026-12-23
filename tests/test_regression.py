@@ -58,6 +58,9 @@ def test_bad_net(change):
  with pytest.raises(DataError):net_eval(dict(NET,**change))
 class Fake:
  def __init__(self,actual=False,change=None):self.stage=0;self.bcalls=0;self.door_closed=False;self.post=0;self.actual=actual;self.change=change or {};self.system_calls=0
+ def boot_probe(self,check,progress):
+  check();progress('Ping DUT','1/1 replies')
+  d=parse_system(installed_system_html());return {'sn':self.change.get('sn',SN),'mac':d['MAC Address']}
  def system(self):
   self.system_calls+=1;d=parse_system(installed_system_html());d['Serial Number']=self.change.get('sn',SN);return d
  def check_maps(self):pass
@@ -94,7 +97,7 @@ def run(f=None,settings=None,prompt=lambda _:None):
  e=Engine(f,dict(META),settings or DEFAULTS,lambda _:NET,action,f.notify,waits.append,ack=lambda _:True);r=e.run();return r,f,waits
 
 def test_full_pass():
- r,f,w=run();assert r['overall']=='PASS';assert f.post==1;assert w==[1]*4+[10];assert r['summary']['Battery SOC']=='47%';assert r['summary']['Battery SN']=='SIB4801526E1400';assert not any(x['result']=='FAIL' for x in r['rows']);assert len(r['snapshots'])>=10
+ r,f,w=run();assert r['overall']=='PASS';assert f.post==1;assert w==[3]+[1]*4+[10];assert r['summary']['Battery SOC']=='47%';assert r['summary']['Battery SN']=='SIB4801526E1400';assert not any(x['result']=='FAIL' for x in r['rows']);assert len(r['snapshots'])>=10
 
 def test_actual_fixture_fail():
  r,f,w=run(Fake(actual=True));assert r['overall']=='FAIL';assert f.post==1;assert r['summary']['Battery SOC']=='100%';assert any(x['item']=='SOC' and x['result']=='FAIL' for x in r['rows']);assert not any(x['stage']=='AC Removal' and 'Output Power' in x['item'] for x in r['rows'])
@@ -214,7 +217,7 @@ class BatteryNotReady(Fake):
 def test_manual_battery_confirmation_still_off_blocks_control():
  f=BatteryNotReady();prompts=[]
  r,_,w=run(f,prompt=lambda p:prompts.append(p['button']))
- assert r['overall']=='FAIL' and f.post==0 and w==[]
+ assert r['overall']=='FAIL' and f.post==0 and w==[3]
  assert prompts==['CHECK BATTERY ON']
  assert any(x['item']=='Battery Power' and x['stage']=='Battery Enable' and x['result']=='FAIL' for x in r['rows'])
  assert not any(x['item']=='Battery safety' for x in r['rows'])

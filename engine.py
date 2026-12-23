@@ -1,16 +1,20 @@
 """Stage-specific rules, automatic judgments, and operator checkpoints."""
-import datetime as dt,time,copy
+import datetime as dt,time,copy,subprocess
 from requests.exceptions import RequestException
 from core import *
 from web_client import net_eval
 
 STAGE_NAMES=['Ethernet','System','LTE / SIM','Initial Power','PSE Output','Battery Enable','Door Switch','Battery Inspection','Solar Removal','AC Removal','Battery Shutdown','Final Identity']
 
+READY_TIMEOUT=120
+READY_INTERVAL=3
+
 def now():return dt.datetime.now().astimezone().isoformat(timespec='seconds')
 class RangeRejected(Exception):pass
+class ReadyTimeout(DataError):pass
 class Engine:
- def __init__(self,client,meta,settings,network,prompt,notify=lambda *a:None,wait=time.sleep,stopped=lambda:False,ack=lambda _:False):
-  self.c=client; self.meta=meta;self.s=validate_settings(settings);self.network=network;self.prompt=prompt;self.notify=notify;self.wait=wait;self.stopped=stopped;self.rows=[];self.snapshots=[];self.summary={};self.phase='Setup';self.enabled=False;self.ack=ack;self.action_id=0
+ def __init__(self,client,meta,settings,network,prompt,notify=lambda *a:None,wait=time.sleep,stopped=lambda:False,ack=lambda _:False,ready_network=None):
+  self.c=client; self.meta=meta;self.s=validate_settings(settings);self.network=network;self.ready_network=ready_network or (lambda ip,timeout:network(ip));self.prompt=prompt;self.notify=notify;self.wait=wait;self.stopped=stopped;self.rows=[];self.snapshots=[];self.summary={};self.phase='Setup';self.enabled=False;self.ack=ack;self.action_id=0
  def check_stop(self):
   if self.stopped():raise Abort('Operator stopped test')
  def row(self,item,expected,actual,result):
@@ -20,6 +24,49 @@ class Engine:
   self.snapshots.append(dict(stage=self.phase,name=name,time=now(),data=dict(d)))
   return d
  def step(self,name):self.check_stop();self.phase=name;self.notify('stage',name)
+ def dut_ready(self):
+  # Readiness is preflight only: do not add a passing judgment or consume a formal stage.
+  # Only readability + stable identity are required; incorrect FW/identity/LTE/SIM,
+  # power states and non-100M link speeds still receive their original formal judgments.
+  self.check_stop();started=time.monotonic();slept=0;attempt=0;streak=0;previous=None
+  def elapsed():return max(slept,time.monotonic()-started)
+  def guard():
+   self.check_stop()
+   remaining=READY_TIMEOUT-elapsed()
+   if remaining<=0:raise ReadyTimeout('DUT Ready timeout after 120 s; no formal inspection or control executed')
+   return remaining
+  def event(step,status):
+   data=dict(attempt=attempt,step=step,status=status,elapsed_sec=round(elapsed(),1),timeout_sec=READY_TIMEOUT,stable_reads=streak)
+   self.capture('DUT Ready progress',data);self.notify('ready_progress',data)
+  self.notify('ready_start',{'timeout_sec':READY_TIMEOUT})
+  self.capture('DUT Ready start',{'timeout_sec':READY_TIMEOUT,'retry_interval_sec':READY_INTERVAL,'required_reads':2})
+  try:
+   while True:
+    guard();attempt+=1
+    try:
+     event('Ethernet','Checking physical link')
+     n=self.ready_network(self.meta['ip'],min(25,guard()));guard();net_eval(n)
+     if not (n.get('OperationalStatus')==1 if 'OperationalStatus' in n else n.get('Status')=='Up'):
+      raise DataError('Ethernet link not UP')
+     event('Ethernet','UP (speed judged in Step 01)')
+     d=self.c.boot_probe(guard,event);guard()
+     identity=(d['sn'],mac(d['mac']))
+     streak=streak+1 if previous==identity else 1;previous=identity
+     event('Fresh Web / MPS status',f'Valid sample {streak}/2')
+     if streak>=2:
+      data={'attempts':attempt,'elapsed_sec':round(elapsed(),1),'stable_reads':streak,'status':'READY'}
+      self.capture('DUT Ready complete',data);self.notify('ready_end',data)
+      return
+    except (Abort,ReadyTimeout):raise
+    except (DataError,RequestException,subprocess.TimeoutExpired,OSError,ValueError) as e:
+     streak=0;previous=None
+     # Keep errors safe: never serialize URLs, credentials, response bodies or command output.
+     event('Waiting',str(e) if isinstance(e,DataError) else type(e).__name__)
+    remaining=guard();pause=min(READY_INTERVAL,remaining);self.wait(pause);slept+=pause
+  except (Abort,ReadyTimeout) as e:
+   data={'attempts':attempt,'elapsed_sec':round(elapsed(),1),'status':'STOPPED' if isinstance(e,Abort) else 'TIMEOUT'}
+   self.capture('DUT Ready end',data)
+   raise
  def action(self,text,button,fn,field,target,baseline,guard=lambda d:True):
   # Only a fresh non-target -> target transition with two consecutive reads passes.
   self.check_stop();self.action_id+=1
@@ -227,6 +274,7 @@ class Engine:
   try:
    if self.meta.get('engineering_sample'):self.row('Engineering sample mode','Production mode','Non-release inspection','INCOMPLETE')
    ranges=validate_ranges(self.meta);self.meta.update(ranges)
+   self.dut_ready()
    self.step('Ethernet'); n=self.capture('Windows route / adapter',self.network(self.meta['ip'])); ok=net_eval(n);self.summary['Ethernet Speed']=str(n['SpeedBps']/1000000)+' Mbps';self.row('Link Speed / Status','100 Mbps / Up',self.summary['Ethernet Speed']+' / '+n['Status'],'PASS' if ok else 'FAIL')
    if not (n.get('OperationalStatus')==1 if 'OperationalStatus' in n else n.get('Status')=='Up'):raise DataError('Ethernet link is down; DUT route unavailable')
    self.step('System');d=self.capture('System',self.c.system());self.row('Web Login','Valid MPS status','HTTP 200','PASS');sn=d['Serial Number']; mm=mac(d['MAC Address']);self.summary.update({'FW':d['Firmware Version'],'MCU FW':d['MCU FW Version'],'Web SN':sn,'Web MAC':mm})
@@ -293,6 +341,7 @@ class Engine:
     self.eq('Final SN',d['Serial Number'],self.meta['sn']);self.eq('Final MAC',mac(d['MAC Address']),mac(self.meta['mac']))
    self.check_stop()
   except RangeRejected:pass
+  except ReadyTimeout as e:self.row('DUT Ready','Valid link and two fresh Web/MPS reads within 120 s',str(e),'ERROR')
   except Abort as e:self.row('Test completion','Completed',str(e) or 'Operator stopped','INCOMPLETE')
   except Exception as e:
    # Do not log request URLs, credentials, token or response bodies.
