@@ -60,7 +60,9 @@ class WebClient:
    p=subprocess.run(['ping.exe','-n','1','-w','1000',self.host],capture_output=True,
      timeout=min(3,remaining),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
    raw=p.stdout.decode('ascii',errors='ignore') if isinstance(p.stdout,bytes) else str(p.stdout)
-   ping=f"{len(re.findall(r'(?i)TTL\s*=',raw))}/1 replies"
+   # Python 3.11 does not allow backslashes in f-string expressions.
+   replies=len(re.findall(r'(?i)TTL\s*=',raw))
+   ping=f'{replies}/1 replies'
   except (OSError,subprocess.TimeoutExpired) as e:ping='Unavailable: '+type(e).__name__
   check();progress('Ping DUT',ping)
   self.session.close();self._new_session();self._boot_guard=check

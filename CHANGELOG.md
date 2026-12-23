@@ -1,3 +1,8 @@
+## V1.0.17 — 2026-12-23
+- Fix Python 3.11 SyntaxError in boot-probe ping f-string. Existing regex and behavior unchanged.
+- Enforce Python 3.11 release gate and compile all application/test/spec files before regression.
+- Preserve V1.0.16 DUT flow, GUI, sampling, persistent records and settings.
+
 ## V1.0.16 — 2026-12-23
 - Company sampling quantity lookup with arrows, manual override validation and QA confirmation, per-PO/Lot locked plan and persisted sample progress.
 - Prevent duplicate count and identity collisions; retain fail evidence, invalid attempts and old records; no lot Ac/Re disposition.

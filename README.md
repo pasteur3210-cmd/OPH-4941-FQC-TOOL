@@ -1,4 +1,9 @@
-# OPH-4941 FQC Test Tool V1.0.16
+# OPH-4941 FQC Test Tool V1.0.17
+
+## V1.0.17 — Python 3.11 compatibility hotfix
+- Correct the boot-readiness ping formatting: evaluate the existing regex outside the f-string. No change to regex, ping results, readiness criteria, DUT flow, GUI, report schema, or V1.0.16 sampling.
+- Release Gate requires the same Python 3.11 major/minor as GitHub Actions and compiles every project Python file and the PyInstaller spec, including tests, before pytest. A newer interpreter is not a substitute.
+- Upgrade the EXE in place while keeping the existing config/ and records/ directories.
 
 ## V1.0.16 — OQC sampling quantity, traceability and UI
 - Production Data: Lot ID (within PO), Lot Quantity, Sample Quantity (optional; blank = AUTO). Company normal Level II AQL 0.4 reference dated 2026-12-23. Resolve the table arrows: 1–32 full inspection; 33–500 = 32; 501–3200 = 125; 3201–10000 = 200; 10001–35000 = 315. Over 35000 requires QA-approved manual value. Manual quantity must be a positive integer no greater than the lot; below standard/outside table requires QA confirmation. New lot creation requires confirmation, then the plan is frozen. QA independently decides Ac/Re and lot disposition; COMPLETED refers only to inspected quantity.
@@ -42,7 +47,7 @@
 Engineering verification release — not yet approved for production release.
 
 ## Build on GitHub (Windows EXE)
-Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.16.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
+Use a private repository. Extract the clean upload ZIP into the repository root (including the hidden `.github` directory). Commit and push. In Actions, select **Build OPH4941 FQC Windows**. The workflow installs requirements, compiles, runs pytest and the release structure gate, then builds `OPH4941_FQC_V1.0.17.exe` with PyInstaller. Download the artifact from the successful workflow. No Python is required on the factory PC. Windows EXE build and physical DUT operation are not verified in the delivery environment.
 
 For source testing: `python -m pip install -r requirements.txt`, `python -m pytest -q`, `python main.py`. `python tests/gui_smoke.py` requires a graphical desktop and uses a simulated DUT; on Linux use `xvfb-run -a python tests/gui_smoke.py`.
 
